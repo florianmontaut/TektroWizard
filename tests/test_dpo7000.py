@@ -173,7 +173,7 @@ STATE = {"HORIZONTAL:MODE:SCALE?": "2.0E-6", "HORIZONTAL:POSITION?": "50.0",
          "HORIZONTAL:DELAY:MODE?": "0", "HORIZONTAL:DELAY:TIME?": "0.0E+0",
          "HORIZONTAL:MODE:RECORDLENGTH?": "10000",
          "SELECT:CH1?": "1", "CH1:SCALE?": "5.0E-1", "CH1:POSITION?": "-2.0",
-         "CH1:OFFSET?": "1.0", "CH1:YUNITS?": '"V"', "CH1:LABEL:NAME?": '"Vds"',
+         "CH1:OFFSET?": "1.0", "CH1:PROBE:UNITS?": '"V"', "CH1:LABEL:NAME?": '"Vds"',
          "SELECT:CH2?": "0", "TRIGGER:A:TYPE?": "EDGE", "TRIGGER:A:EDGE:SOURCE?": "CH1",
          "TRIGGER:A:EDGE:SLOPE?": "RISE"}
 
@@ -191,12 +191,14 @@ def test_reglages_lus():
     assert state["channels"]["CH2"]["displayed"] is False
     assert state["trigger"]["source"] == "CH1" and state["trigger"]["mode"] == "NORMAL"
     # requêtes sans réponse (voies 2 à 4) : écartées, liaison remise en état, délai rétabli
-    assert "CH2:SCAle?" in scope.unsupported
+    assert "CH*:SCAle?" in scope.unsupported         # écartée pour toutes les voies
     assert state["channels"]["CH3"]["scale"] is None
     assert resource.cleared >= 1 and resource.timeout == 20000
     sent = len(resource.sent)
     scope.scope_state()
     assert "CH2:SCAle?" not in resource.sent[sent:]          # plus redemandée
+    assert "CH3:SCAle?" not in resource.sent                 # ni pour les autres voies
+    assert state["zoom"]["state"] is None
 
 
 def test_reglages_avec_en_tete_et_retard():
@@ -213,3 +215,22 @@ def test_reglages_simules():
     assert state["channels"]["CH1"]["displayed"] is True
     assert state["channels"]["CH1"]["zero_div"] == 0.0
     assert state["horizontal"]["t_left"] == pytest.approx(-2e-6)
+
+
+def test_reglages_du_zoom():
+    # capture 0005 du 15/12/2026 : 50 ms/div, déclenchement à 80 %, vue zoomée à 5 ms/div
+    # affichée de -136,5 à -86,5 ms (panneau « Z1C1 100.0V 5.0ms -136.5ms -86.5ms »)
+    answers = dict(STATE, **{"HORIZONTAL:MODE:SCALE?": "5.0E-2", "HORIZONTAL:POSITION?": "80.0",
+                             "ZOOM:ZOOM1:STATE?": "1", "ZOOM:ZOOM1:HORIZONTAL:SCALE?": "5.0E-3",
+                             "ZOOM:ZOOM1:HORIZONTAL:POSITION?": "57.7",
+                             "ZOOM:ZOOM1:CH1:VERTICAL:SCALE?": "100.0"})
+    state = dpo7000.read_state(lambda c: answers.get(c.upper()))
+    assert state["horizontal"]["t_left"] == pytest.approx(-0.4)
+    assert state["zoom"]["t_left"] == pytest.approx(-0.1365, abs=1e-4)
+    assert state["zoom"]["t_right"] == pytest.approx(-0.0865, abs=1e-4)
+    assert state["channels"]["CH1"]["zoom_scale"] == 100.0
+
+
+def test_voie_generique():
+    assert dpo7000.any_channel("ZOOm:ZOOM1:CH3:VERTical:SCAle?") == "ZOOm:ZOOM1:CH*:VERTical:SCAle?"
+    assert dpo7000.any_channel("HORizontal:MODe:SCAle?") == "HORizontal:MODe:SCAle?"

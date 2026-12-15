@@ -74,6 +74,7 @@ def show_state(scope) -> None:
         return
     print(f"    lus en {time.monotonic() - start:.2f} s")
     print("    horizontal : " + json.dumps(state["horizontal"], ensure_ascii=False))
+    print("    zoom : " + json.dumps(state["zoom"], ensure_ascii=False))
     for name, values in state["channels"].items():
         print(f"    {name} : " + json.dumps(values, ensure_ascii=False))
     print("    déclenchement : " + json.dumps(state["trigger"], ensure_ascii=False))

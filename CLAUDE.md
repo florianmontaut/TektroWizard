@@ -82,14 +82,26 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   GRATICULE = graticule seul, échelles verticales et informations de déclenchement
   comprises (contenu par défaut). `EXPort:READOuts` (ON/OFFGRATICULE) n'y change rien.
 - L'application en GPIB : une capture à chaque déclenchement (15/12/2026).
+- Séance de référence : `tests/captures_DPO/2026-12-15_130946.zip` (9 captures 1024 x 736,
+  vue graticule, 4 voies, avec et sans zoom, index.json et réglages). Réglages GPIB
+  cohérents avec l'écran : échelles, `zero_div`, `t_left` / `t_right` (repère de la vue
+  zoomée retrouvé à 0,1 ms près). `CH<x>:YUNits?` sans réponse sur ce firmware.
+  `EXPort:IMAGe INKSAVER` sans effet (fond noir).
+- Écran TekScope 10.5 : même disposition que celle lue par `model/scope.py` de
+  ParamDigitizer (cadre orange, grille 10 x 10, pastilles C1..C4, lignes Z1C1 du zoom,
+  repère ▼). `read_capture` y échoue seulement parce que les tracés cachent la ligne
+  centrale de la grille (grille trouvée par bord haut + bord bas : essai concluant) ; base
+  de temps mal lue (« ms » -> « ns ») et zéros cachés ou rognés au bord : à prendre des
+  réglages GPIB.
 
 ## Non validé sur l'appareil réel
 
 - `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
 - Délai avant capture suffisant pour que l'écran soit à jour.
 - Capture immédiate pendant que l'oscilloscope est armé (EXPort pendant ACQuire:STATE RUN).
-- Requêtes des réglages (`HORIZONTAL_QUERIES`, `CHANNEL_QUERIES`, `TRIGGER_QUERIES`) et
-  formules de `zero_div`, `t_left` / `t_right` : à confronter à l'écran.
+- Requêtes `CH<x>:PRObe:UNIts?`, `ZOOM_QUERIES`, `ZOOM_CHANNEL_QUERIES` ; formule du
+  temps de la vue zoomée. Une requête refusée est écartée pour toutes les voies
+  (`any_channel`).
 
 ## Suite prévue
 

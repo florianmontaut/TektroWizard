@@ -19,6 +19,7 @@ Principe d'une capture (voir controller/watcher.py) :
 from __future__ import annotations
 
 import random
+import re
 import struct
 import time
 import zlib
@@ -202,8 +203,18 @@ CHANNEL_QUERIES = {
     "scale": "{ch}:SCAle?",                         # unités / division
     "position": "{ch}:POSition?",                   # divisions au-dessus du centre
     "offset": "{ch}:OFFSet?",                       # unités
-    "unit": "{ch}:YUNits?",
+    "unit": "{ch}:PRObe:UNIts?",                    # {ch}:YUNits? inconnue (FV 10.5.3)
     "label": "{ch}:LABel:NAMe?",
+}
+# vue zoomée (zoom 1)
+ZOOM_QUERIES = {
+    "state": "ZOOm:ZOOM1:STATE?",
+    "scale": "ZOOm:ZOOM1:HORizontal:SCAle?",        # s / division de la vue zoomée
+    "position": "ZOOm:ZOOM1:HORizontal:POSition?",  # % de l'acquisition, centre de la vue
+}
+ZOOM_CHANNEL_QUERIES = {
+    "zoom_scale": "ZOOm:ZOOM1:{ch}:VERTical:SCAle?",
+    "zoom_position": "ZOOm:ZOOM1:{ch}:VERTical:POSition?",
 }
 TRIGGER_QUERIES = {
     "mode": "TRIGger:A:MODe?",
@@ -211,7 +222,12 @@ TRIGGER_QUERIES = {
     "source": "TRIGger:A:EDGE:SOUrce?",
     "slope": "TRIGger:A:EDGE:SLOpe?",
 }
-_TEXT_FIELDS = {"delay_mode", "unit", "label", "mode", "type", "source", "slope"}
+_TEXT_FIELDS = {"delay_mode", "unit", "label", "mode", "type", "source", "slope", "state"}
+
+
+def any_channel(command: str) -> str:
+    """Requête sans le numéro de voie : « CH2:SCAle? » -> « CH*:SCAle? »."""
+    return re.sub(r"CH[1-4]", "CH*", command)
 
 
 def _answer(text: str):
@@ -237,7 +253,10 @@ def read_state(query) -> dict:
         - voie : « zero_div », ordonnée du zéro en divisions au-dessus du centre de la
           grille (position - offset / échelle) ;
         - horizontal : « t_left » / « t_right », temps aux bords de la grille, le
-          déclenchement étant à « position » % de la largeur (plus le retard s'il est actif).
+          déclenchement étant à « position » % de la largeur (plus le retard s'il est actif)
+          (vérifié sur les captures du 15/12/2026) ;
+        - zoom : « t_left » / « t_right » de la vue zoomée, centrée à « position » % de
+          l'acquisition, 10 divisions de « scale ».
     """
     def read(command, field):
         text = query(command)
@@ -247,9 +266,14 @@ def read_state(query) -> dict:
         return value if field in _TEXT_FIELDS else _number(value)
 
     horizontal = {k: read(q, k) for k, q in HORIZONTAL_QUERIES.items()}
+    zoom = {k: read(q, k) for k, q in ZOOM_QUERIES.items()}
+    zoom_on = str(zoom["state"]).upper() in ("1", "ON")
     channels = {}
     for ch in CHANNELS:
         values = {k: read(q.format(ch=ch), k) for k, q in CHANNEL_QUERIES.items()}
+        if zoom_on:
+            values.update({k: read(q.format(ch=ch), k)
+                           for k, q in ZOOM_CHANNEL_QUERIES.items()})
         displayed = values.pop("displayed")
         values["displayed"] = None if displayed is None else bool(displayed)
         scale, position, offset = values["scale"], values["position"], values["offset"]
@@ -265,7 +289,12 @@ def read_state(query) -> dict:
             horizontal["delay_mode"]).upper() in ("1", "ON") else 0.0
         horizontal["t_left"] = delay - position / 100.0 * width
         horizontal["t_right"] = horizontal["t_left"] + width
-    return {"horizontal": horizontal, "channels": channels, "trigger": trigger}
+        if zoom_on and zoom["scale"] and zoom["position"] is not None:
+            center = horizontal["t_left"] + zoom["position"] / 100.0 * width
+            zoom["t_left"] = center - GRATICULE_DIVISIONS / 2 * zoom["scale"]
+            zoom["t_right"] = center + GRATICULE_DIVISIONS / 2 * zoom["scale"]
+    return {"horizontal": horizontal, "zoom": zoom, "channels": channels,
+            "trigger": trigger}
 
 
 # --------------------------------------------------------------------------- appareil réel
@@ -365,16 +394,17 @@ class DPO7000:
     def _optional_query(self, command: str) -> str | None:
         """
         Réponse, ou None si l'oscilloscope ne répond pas (requête inconnue de ce firmware) :
-        la requête n'est plus envoyée ensuite, la liaison est resynchronisée.
+        la requête n'est plus envoyée ensuite, pour aucune voie (« CH* »), et la liaison
+        est resynchronisée.
         """
-        if command in self.unsupported:
+        if any_channel(command) in self.unsupported:
             return None
         previous = self._inst.timeout
         try:
             self._inst.timeout = self.STATE_TIMEOUT_MS
             return self._inst.query(command).strip()
         except Exception:
-            self.unsupported.add(command)
+            self.unsupported.add(any_channel(command))
             self._flush()
             try:
                 self._inst.write("*CLS")
@@ -512,8 +542,9 @@ class SimulatedScope:
                "HORizontal:DELay:MODe?": "0", "HORizontal:DELay:TIMe?": "0.0",
                "HORizontal:MODe:RECOrdlength?": "5000", "SELect:CH1?": "1",
                "CH1:SCAle?": "1.0", "CH1:POSition?": "0.0", "CH1:OFFSet?": "0.0",
-               "CH1:YUNits?": '"V"', "CH1:LABel:NAMe?": '""', "TRIGger:A:TYPe?": "EDGE",
-               "TRIGger:A:EDGE:SOUrce?": "CH1", "TRIGger:A:EDGE:SLOpe?": "RISE"}
+               "CH1:LABel:NAMe?": '""', "TRIGger:A:TYPe?": "EDGE",
+               "TRIGger:A:EDGE:SOUrce?": "CH1", "TRIGger:A:EDGE:SLOpe?": "RISE",
+               "ZOOm:ZOOM1:STATE?": "0", "CH1:PRObe:UNIts?": '"V"'}
 
     def scope_state(self) -> dict:
         answers = dict(self.ANSWERS, **{"TRIGger:A:MODe?": self.mode})
