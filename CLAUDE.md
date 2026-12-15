@@ -68,9 +68,9 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   menus (1024 x 736) mais avec les fenêtres de réglage ouvertes (menu trigger...) ;
   GRATICULE = graticule seul, échelles verticales et informations de déclenchement
   comprises (contenu par défaut). `EXPort:READOuts` (ON/OFFGRATICULE) n'y change rien.
+- L'application en GPIB : une capture à chaque déclenchement (15/12/2026).
 
 ## Non validé sur l'appareil réel
 
 - `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
-- L'application elle-même en GPIB (seul le script d'essai a tourné).
 - Délai avant capture suffisant pour que l'écran soit à jour.
