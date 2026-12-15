@@ -213,8 +213,8 @@ ZOOM_QUERIES = {
     "state": "ZOOm:ZOOM1:STATE?",
 }
 ZOOM_CHANNEL_QUERIES = {
-    "zoom_h_scale": "ZOOm:ZOOM1:{ch}:HORizontal:SCAle?",        # À VALIDER : facteur ou s/div
-    "zoom_h_position": "ZOOm:ZOOM1:{ch}:HORizontal:POSition?",  # À VALIDER : % de l'acquisition
+    "zoom_h_scale": "ZOOm:ZOOM1:{ch}:HORizontal:SCAle?",        # facteur de zoom (200)
+    "zoom_h_position": "ZOOm:ZOOM1:{ch}:HORizontal:POSition?",  # % de l'acquisition (centre)
     "zoom_scale": "ZOOm:ZOOM1:{ch}:VERTical:SCAle?",            # facteur de zoom vertical
     "zoom_position": "ZOOm:ZOOM1:{ch}:VERTical:POSition?",      # divisions
 }
@@ -252,7 +252,7 @@ def _zoom_window(zoom: dict, channels: dict, horizontal: dict, width: float) -> 
     Temps de la vue zoomée, d'après les réglages horizontaux de zoom de la première voie
     affichée qui en a. L'échelle lue est un facteur de zoom si elle dépasse la base de
     temps principale (un zoom ne peut que resserrer), sinon des s/div. La position est le
-    centre de la vue, en % de l'acquisition. À VALIDER sur l'appareil.
+    centre de la vue, en % de l'acquisition. Vérifié sur l'appareil (facteur 200).
     """
     for values in channels.values():
         scale, position = values.get("zoom_h_scale"), values.get("zoom_h_position")

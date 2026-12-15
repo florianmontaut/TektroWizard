@@ -102,8 +102,10 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Essai du 15/12/2026 après-midi : `CH<x>:PRObe:UNIts?` répond (« V », « A ») ;
   `ZOOm:ZOOM1:STATE?` répond ; `ZOOm:ZOOM1:HORizontal:SCAle?` / `:POSition?` sans réponse
   (retirées) ; `ZOOm:ZOOM1:CH<x>:VERTical:SCAle?` (facteur, 1.0) / `:POSition?` répondent.
-- `ZOOm:ZOOM1:CH<x>:HORizontal:SCAle?` / `:POSition?` : réponse et sens (facteur ou s/div,
-  % de l'acquisition), formule du temps de la vue zoomée (`_zoom_window`). Une requête refusée est écartée pour toutes les voies
+- Zoom validé (essai de 14 h 49) : `ZOOm:ZOOM1:CH<x>:HORizontal:SCAle?` = facteur de zoom
+  (200), `:POSition?` = centre de la vue en % de l'acquisition ; `_zoom_window` retrouve
+  le panneau (« Z1C1 250.0µs -26.24ms », borne de droite tronquée à l'écran « -23. »).
+  Toutes les requêtes répondent, réglages lus en 0,24 s. Une requête refusée est écartée pour toutes les voies
   (`any_channel`).
 
 ## Suite prévue

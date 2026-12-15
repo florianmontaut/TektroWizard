@@ -243,3 +243,14 @@ def test_zoom_sans_reglage_horizontal():
 def test_voie_generique():
     assert dpo7000.any_channel("ZOOm:ZOOM1:CH3:VERTical:SCAle?") == "ZOOm:ZOOM1:CH*:VERTical:SCAle?"
     assert dpo7000.any_channel("HORizontal:MODe:SCAle?") == "HORizontal:MODe:SCAle?"
+
+
+def test_zoom_releve_sur_l_appareil():
+    # essai du 15/12/2026, 14 h 49 : 50 ms/div à 80 %, facteur de zoom 200, centre à
+    # 75,0025 % ; panneau « Z1C1 100.0V 250.0µs -26.24ms -23.(74) »
+    answers = dict(ZOOM_0005, **{"ZOOM:ZOOM1:CH1:HORIZONTAL:SCALE?": "200.0",
+                                 "ZOOM:ZOOM1:CH1:HORIZONTAL:POSITION?": "75.0025"})
+    zoom = dpo7000.read_state(lambda c: answers.get(c.upper()))["zoom"]
+    assert zoom["scale"] == pytest.approx(250e-6)
+    assert zoom["t_left"] == pytest.approx(-26.24e-3, abs=5e-6)
+    assert zoom["t_right"] == pytest.approx(-23.74e-3, abs=5e-6)
