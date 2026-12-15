@@ -1,5 +1,6 @@
 import json
 
+from instrument.dpo7000 import VIEW_GRATICULE
 from qtsocle import options_panel, theme
 
 from helpers import dispose, make_controller, wait_for
@@ -24,7 +25,8 @@ def test_theme_sombre(tmp_path):
 def test_reglages_enregistres_a_la_fermeture(tmp_path):
     ctrl = make_controller(tmp_path)
     ctrl.view.actionDark.setChecked(True)
-    ctrl.params.child("Image", "Contenu").setValue("Graticule seul")
+    ctrl.params.child("Image", "Contenu").setValue(VIEW_GRATICULE)
+    ctrl.params.child("Image", "Rendu").setValue("Économie d'encre (fond blanc)")
     ctrl.params.child("Surveillance", "Nombre maximal").setValue(5)
     dispose(ctrl)
     saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
@@ -33,7 +35,8 @@ def test_reglages_enregistres_a_la_fermeture(tmp_path):
 
     ctrl = make_controller(tmp_path)
     assert ctrl.view.actionDark.isChecked()
-    assert ctrl.capture_settings().view == "Graticule seul"
+    assert ctrl.capture_settings().view == VIEW_GRATICULE
+    assert ctrl.capture_settings().image == "Économie d'encre (fond blanc)"
     assert ctrl.watch_settings().max_count == 5
     ctrl.view.actionDark.setChecked(False)
     dispose(ctrl)
@@ -109,4 +112,15 @@ def test_mode_auto_signale(tmp_path):
     ctrl.start_watch()
     wait_for(lambda: not ctrl.watching)
     assert "NORMAL" in ctrl.errors[0]
+    dispose(ctrl)
+
+
+def test_ancien_libelle_ignore(tmp_path):
+    (tmp_path / "settings.json").write_text(json.dumps(
+        {"parameters": {"Image": {"Contenu": "Graticule seul", "Format": "JPEG"}}}),
+        encoding="utf-8")
+    ctrl = make_controller(tmp_path)
+    assert ctrl.capture_settings().view == VIEW_GRATICULE      # valeur par défaut
+    assert ctrl.capture_settings().image_format == "JPEG"
+    ctrl.capture_settings().validate()
     dispose(ctrl)

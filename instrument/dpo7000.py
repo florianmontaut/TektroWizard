@@ -24,11 +24,16 @@ import time
 import zlib
 from dataclasses import asdict, dataclass
 
-# contenu de l'image : libellé affiché -> valeur de EXPort:VIEW
+# contenu de l'image : libellé affiché -> valeur de EXPort:VIEW. Sur le DPO7054C
+# (1024 x 768) : FULLSCREEN = écran entier ; FULLNOMENU = sans la barre de menus du haut
+# (1024 x 736) mais avec les fenêtres de réglage ouvertes ; GRATICULE = graticule seul,
+# échelles verticales et informations de déclenchement comprises. EXPort:READOuts
+# (mesures dans ou hors du graticule) n'y change rien.
+VIEW_GRATICULE = "Graticule seul (échelles et déclenchement)"
 VIEWS = {
-    "Écran complet (avec menus)": "FULLSCREEN",
-    "Écran sans menus (courbes et mesures)": "FULLNOMENU",
-    "Graticule seul": "GRATICULE",
+    "Écran complet (barre de menus comprise)": "FULLSCREEN",
+    "Écran sans barre de menus (fenêtres de réglage comprises)": "FULLNOMENU",
+    VIEW_GRATICULE: "GRATICULE",
 }
 # rendu : libellé affiché -> valeur de EXPort:IMAGe
 IMAGES = {
@@ -60,7 +65,7 @@ class Cancelled(Exception):
 @dataclass
 class CaptureSettings:
     image_format: str = "PNG"
-    view: str = "Écran complet (avec menus)"
+    view: str = VIEW_GRATICULE
     image: str = "Normal (fond noir)"
     remote_file: str = DEFAULT_REMOTE_FILE
 

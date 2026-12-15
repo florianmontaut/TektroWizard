@@ -75,7 +75,7 @@ class MainController(QtCore.QObject):
             ]),
             dict(name="Image", type="group", children=[
                 dict(name="Contenu", type="list", limits=list(dpo7000.VIEWS),
-                     value=next(iter(dpo7000.VIEWS))),
+                     value=dpo7000.VIEW_GRATICULE),
                 dict(name="Rendu", type="list", limits=list(dpo7000.IMAGES),
                      value=next(iter(dpo7000.IMAGES))),
                 dict(name="Format", type="list", limits=list(dpo7000.FORMATS),
@@ -106,8 +106,12 @@ class MainController(QtCore.QObject):
             for name, value in values.items():
                 child = self.params.child(group)
                 if name in child.names and name not in STATE_PARAMS:
+                    param = child.child(name)
+                    limits = param.opts.get("limits")
+                    if param.type() == "list" and value not in list(limits or ()):
+                        continue                # libellé d'une ancienne version
                     try:
-                        child.child(name).setValue(value)
+                        param.setValue(value)
                     except Exception:
                         pass                    # valeur d'une ancienne version
 

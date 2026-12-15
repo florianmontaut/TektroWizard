@@ -63,9 +63,14 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `#N`). Lecture en binaire avec le caractère de fin VISA désactivé : sinon la lecture
   s'arrête au LF de l'en-tête PNG (image de 4 octets au premier essai).
 
+- Images PNG complètes (65 à 72 ko, 0,3 s par capture).
+- `EXPort:VIEW` : FULLSCREEN = écran entier (1024 x 768) ; FULLNOMENU = sans la barre de
+  menus (1024 x 736) mais avec les fenêtres de réglage ouvertes (menu trigger...) ;
+  GRATICULE = graticule seul, échelles verticales et informations de déclenchement
+  comprises (contenu par défaut). `EXPort:READOuts` (ON/OFFGRATICULE) n'y change rien.
+
 ## Non validé sur l'appareil réel
 
-- Image complète après la correction de la lecture binaire.
-- Valeurs de `EXPort:VIEW` (FULLSCREEN, FULLNOMENU, GRATICULE) et `EXPort:IMAGe`
-  (NORMAL, INKSAVER).
+- `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
+- L'application elle-même en GPIB (seul le script d'essai a tourné).
 - Délai avant capture suffisant pour que l'écran soit à jour.

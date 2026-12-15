@@ -91,13 +91,14 @@ def test_capture_d_ecran_commandes_envoyees():
     resource = FakeResource(raw=b"#" + str(len(str(len(PNG)))).encode()
                             + str(len(PNG)).encode() + PNG + b"\n")
     scope = scope_with(resource)
-    settings = CaptureSettings(view="Graticule seul", image="Économie d'encre (fond blanc)",
+    no_menu = "Écran sans barre de menus (fenêtres de réglage comprises)"
+    settings = CaptureSettings(view=no_menu, image="Économie d'encre (fond blanc)",
                                remote_file="C:/Temp/tw")
     assert scope.screenshot(settings) == PNG
     sent = resource.sent
     assert 'FILESystem:MKDir "C:/Temp"' in sent
     assert "EXPort:FORMat PNG" in sent
-    assert "EXPort:VIEW GRATICULE" in sent
+    assert "EXPort:VIEW FULLNOMENU" in sent
     assert "EXPort:IMAGe INKSAVER" in sent
     assert 'EXPort:FILEName "C:/Temp/tw.png"' in sent
     # le fichier est écrit (EXPort STARt, *OPC?) avant d'être lu, puis effacé

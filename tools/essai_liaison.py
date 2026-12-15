@@ -7,8 +7,8 @@ envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes
     python tools\\essai_liaison.py                    (adresse 22)
     python tools\\essai_liaison.py --adresse 22 --sortie essai.png
 
-Étapes : identification, mode de déclenchement, une capture d'écran par contenu et par
-position des mesures (EXPort:VIEW x EXPort:READOuts, valeurs relues à l'appareil),
+Étapes : identification, mode de déclenchement, une capture d'écran par contenu
+(EXPort:VIEW relu à l'appareil, dimensions de l'image),
 puis une acquisition unique : armer et attendre un déclenchement (Ctrl+C pour passer).
 """
 import argparse
@@ -47,45 +47,18 @@ def describe(data: bytes) -> str:
     return f"{dims}{len(data)} octets, format {image_format_of(data)}"
 
 
-def capture_matrix(scope, args) -> None:
-    """
-    Une image par contenu (EXPort:VIEW), et pour chacun les deux positions des mesures
-    (EXPort:READOuts) : valeurs relues à l'appareil, dimensions de l'image. Le réglage
-    EXPort:READOuts de l'oscilloscope est rétabli à la fin.
-    """
-    readouts = step("Position des mesures à l'export (EXPort:READOuts?)",
-                    lambda: scope._query("EXPort:READOuts?"))
-    positions = ("ONGRATICULE", "OFFGRATICULE") if readouts is not None else (None,)
-    number = 0
-    try:
-        for view in VIEWS:
-            for position in positions:
-                number += 1
-                settings = CaptureSettings(view=view, remote_file=args.fichier_distant)
-                label = f"« {view} »" + (f", mesures {position}" if position else "")
-
-                def capture():
-                    if position:
-                        scope._write(f"EXPort:READOuts {position}")
-                    data = scope.screenshot(settings)
-                    readback = (scope._query("EXPort:VIEW?"),
-                                scope._query("EXPort:READOuts?") if position else "")
-                    return data, readback
-
-                result = step(f"Capture n°{number} {label}", capture)
-                if result:
-                    data, (view_back, readouts_back) = result
-                    path = pathlib.Path(f"{args.sortie}_{number}{settings.extension}")
-                    path.write_bytes(data)
-                    print(f"    relu : VIEW={view_back}"
-                          + (f", READOUTS={readouts_back}" if position else ""))
-                    print(f"    {describe(data)} -> {path.resolve()}")
-    finally:
-        if readouts:
-            try:
-                scope._write(f"EXPort:READOuts {readouts}")
-            except InstrumentError:
-                pass
+def capture_views(scope, args) -> None:
+    """Une image par contenu (EXPort:VIEW) : valeur relue à l'appareil, dimensions."""
+    for number, view in enumerate(VIEWS, start=1):
+        settings = CaptureSettings(view=view, remote_file=args.fichier_distant)
+        result = step(f"Capture n°{number} « {view} »",
+                      lambda: (scope.screenshot(settings), scope._query("EXPort:VIEW?")))
+        if result:
+            data, view_back = result
+            path = pathlib.Path(f"{args.sortie}_{number}{settings.extension}")
+            path.write_bytes(data)
+            print(f"    relu : VIEW={view_back}")
+            print(f"    {describe(data)} -> {path.resolve()}")
 
 
 def main(argv=None) -> int:
@@ -111,7 +84,7 @@ def main(argv=None) -> int:
         step("État d'acquisition (ACQuire:STOPAfter?, ACQuire:STATE?)",
              lambda: (scope._query("ACQuire:STOPAfter?"), scope._query("ACQuire:STATE?")))
 
-        capture_matrix(scope, args)
+        capture_views(scope, args)
         step("Erreurs signalées par l'oscilloscope (ALLEv?)",
              lambda: scope._query("ALLEv?"))
 
