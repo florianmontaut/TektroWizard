@@ -99,8 +99,11 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
 - Délai avant capture suffisant pour que l'écran soit à jour.
 - Capture immédiate pendant que l'oscilloscope est armé (EXPort pendant ACQuire:STATE RUN).
-- Requêtes `CH<x>:PRObe:UNIts?`, `ZOOM_QUERIES`, `ZOOM_CHANNEL_QUERIES` ; formule du
-  temps de la vue zoomée. Une requête refusée est écartée pour toutes les voies
+- Essai du 15/12/2026 après-midi : `CH<x>:PRObe:UNIts?` répond (« V », « A ») ;
+  `ZOOm:ZOOM1:STATE?` répond ; `ZOOm:ZOOM1:HORizontal:SCAle?` / `:POSition?` sans réponse
+  (retirées) ; `ZOOm:ZOOM1:CH<x>:VERTical:SCAle?` (facteur, 1.0) / `:POSition?` répondent.
+- `ZOOm:ZOOM1:CH<x>:HORizontal:SCAle?` / `:POSition?` : réponse et sens (facteur ou s/div,
+  % de l'acquisition), formule du temps de la vue zoomée (`_zoom_window`). Une requête refusée est écartée pour toutes les voies
   (`any_channel`).
 
 ## Suite prévue

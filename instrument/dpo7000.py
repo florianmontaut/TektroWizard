@@ -207,14 +207,16 @@ CHANNEL_QUERIES = {
     "label": "{ch}:LABel:NAMe?",
 }
 # vue zoomée (zoom 1)
+# Sur ce firmware, les réglages du zoom sont par voie (ZOOm:ZOOM1:HORizontal:SCAle? et
+# :POSition? restent sans réponse) ; l'échelle verticale y est un facteur de zoom (1.0).
 ZOOM_QUERIES = {
     "state": "ZOOm:ZOOM1:STATE?",
-    "scale": "ZOOm:ZOOM1:HORizontal:SCAle?",        # s / division de la vue zoomée
-    "position": "ZOOm:ZOOM1:HORizontal:POSition?",  # % de l'acquisition, centre de la vue
 }
 ZOOM_CHANNEL_QUERIES = {
-    "zoom_scale": "ZOOm:ZOOM1:{ch}:VERTical:SCAle?",
-    "zoom_position": "ZOOm:ZOOM1:{ch}:VERTical:POSition?",
+    "zoom_h_scale": "ZOOm:ZOOM1:{ch}:HORizontal:SCAle?",        # À VALIDER : facteur ou s/div
+    "zoom_h_position": "ZOOm:ZOOM1:{ch}:HORizontal:POSition?",  # À VALIDER : % de l'acquisition
+    "zoom_scale": "ZOOm:ZOOM1:{ch}:VERTical:SCAle?",            # facteur de zoom vertical
+    "zoom_position": "ZOOm:ZOOM1:{ch}:VERTical:POSition?",      # divisions
 }
 TRIGGER_QUERIES = {
     "mode": "TRIGger:A:MODe?",
@@ -245,6 +247,26 @@ def _number(text):
         return None
 
 
+def _zoom_window(zoom: dict, channels: dict, horizontal: dict, width: float) -> None:
+    """
+    Temps de la vue zoomée, d'après les réglages horizontaux de zoom de la première voie
+    affichée qui en a. L'échelle lue est un facteur de zoom si elle dépasse la base de
+    temps principale (un zoom ne peut que resserrer), sinon des s/div. La position est le
+    centre de la vue, en % de l'acquisition. À VALIDER sur l'appareil.
+    """
+    for values in channels.values():
+        scale, position = values.get("zoom_h_scale"), values.get("zoom_h_position")
+        if values.get("displayed") and scale and position is not None:
+            break
+    else:
+        return
+    per_div = scale if scale <= horizontal["scale"] else horizontal["scale"] / scale
+    center = horizontal["t_left"] + position / 100.0 * width
+    zoom["scale"] = per_div
+    zoom["t_left"] = center - GRATICULE_DIVISIONS / 2 * per_div
+    zoom["t_right"] = center + GRATICULE_DIVISIONS / 2 * per_div
+
+
 def read_state(query) -> dict:
     """
     Réglages utiles à la numérisation d'une capture, lus par query(requête) -> texte, ou
@@ -255,8 +277,7 @@ def read_state(query) -> dict:
         - horizontal : « t_left » / « t_right », temps aux bords de la grille, le
           déclenchement étant à « position » % de la largeur (plus le retard s'il est actif)
           (vérifié sur les captures du 15/12/2026) ;
-        - zoom : « t_left » / « t_right » de la vue zoomée, centrée à « position » % de
-          l'acquisition, 10 divisions de « scale ».
+        - zoom : « scale » (s/div), « t_left » / « t_right » de la vue zoomée (_zoom_window).
     """
     def read(command, field):
         text = query(command)
@@ -289,10 +310,8 @@ def read_state(query) -> dict:
             horizontal["delay_mode"]).upper() in ("1", "ON") else 0.0
         horizontal["t_left"] = delay - position / 100.0 * width
         horizontal["t_right"] = horizontal["t_left"] + width
-        if zoom_on and zoom["scale"] and zoom["position"] is not None:
-            center = horizontal["t_left"] + zoom["position"] / 100.0 * width
-            zoom["t_left"] = center - GRATICULE_DIVISIONS / 2 * zoom["scale"]
-            zoom["t_right"] = center + GRATICULE_DIVISIONS / 2 * zoom["scale"]
+        if zoom_on:
+            _zoom_window(zoom, channels, horizontal, width)
     return {"horizontal": horizontal, "zoom": zoom, "channels": channels,
             "trigger": trigger}
 

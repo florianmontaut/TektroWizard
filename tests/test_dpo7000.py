@@ -217,18 +217,27 @@ def test_reglages_simules():
     assert state["horizontal"]["t_left"] == pytest.approx(-2e-6)
 
 
-def test_reglages_du_zoom():
+ZOOM_0005 = dict(STATE, **{"HORIZONTAL:MODE:SCALE?": "5.0E-2", "HORIZONTAL:POSITION?": "80.0",
+                           "ZOOM:ZOOM1:STATE?": "1", "ZOOM:ZOOM1:CH1:VERTICAL:SCALE?": "1.0",
+                           "ZOOM:ZOOM1:CH1:HORIZONTAL:POSITION?": "57.7"})
+
+
+@pytest.mark.parametrize("h_scale", ["10.0", "5.0E-3"])     # facteur de zoom ou s/div
+def test_reglages_du_zoom(h_scale):
     # capture 0005 du 15/12/2026 : 50 ms/div, déclenchement à 80 %, vue zoomée à 5 ms/div
     # affichée de -136,5 à -86,5 ms (panneau « Z1C1 100.0V 5.0ms -136.5ms -86.5ms »)
-    answers = dict(STATE, **{"HORIZONTAL:MODE:SCALE?": "5.0E-2", "HORIZONTAL:POSITION?": "80.0",
-                             "ZOOM:ZOOM1:STATE?": "1", "ZOOM:ZOOM1:HORIZONTAL:SCALE?": "5.0E-3",
-                             "ZOOM:ZOOM1:HORIZONTAL:POSITION?": "57.7",
-                             "ZOOM:ZOOM1:CH1:VERTICAL:SCALE?": "100.0"})
+    answers = dict(ZOOM_0005, **{"ZOOM:ZOOM1:CH1:HORIZONTAL:SCALE?": h_scale})
     state = dpo7000.read_state(lambda c: answers.get(c.upper()))
     assert state["horizontal"]["t_left"] == pytest.approx(-0.4)
+    assert state["zoom"]["scale"] == pytest.approx(5e-3)
     assert state["zoom"]["t_left"] == pytest.approx(-0.1365, abs=1e-4)
     assert state["zoom"]["t_right"] == pytest.approx(-0.0865, abs=1e-4)
-    assert state["channels"]["CH1"]["zoom_scale"] == 100.0
+    assert state["channels"]["CH1"]["zoom_scale"] == 1.0
+
+
+def test_zoom_sans_reglage_horizontal():
+    state = dpo7000.read_state(lambda c: ZOOM_0005.get(c.upper()))
+    assert "t_left" not in state["zoom"]
 
 
 def test_voie_generique():
