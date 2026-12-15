@@ -1,0 +1,112 @@
+import json
+
+from qtsocle import options_panel, theme
+
+from helpers import dispose, make_controller, wait_for
+
+
+def test_demarrage_avec_les_options_par_defaut(tmp_path):
+    ctrl = make_controller(tmp_path)
+    assert ctrl.options["captures_dir"] == str(tmp_path / "captures")
+    assert ctrl.options["dark_mode"] is False
+    assert ctrl.params.child("Liaison")["Adresse GPIB"] == 22
+    dispose(ctrl)
+
+
+def test_theme_sombre(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.view.actionDark.setChecked(True)
+    assert theme.colors() is theme.DARK
+    ctrl.view.actionDark.setChecked(False)
+    dispose(ctrl)
+
+
+def test_reglages_enregistres_a_la_fermeture(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.view.actionDark.setChecked(True)
+    ctrl.params.child("Image", "Contenu").setValue("Graticule seul")
+    ctrl.params.child("Surveillance", "Nombre maximal").setValue(5)
+    dispose(ctrl)
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))
+    assert saved["dark_mode"] is True
+    assert "Appareil" not in saved["parameters"]["Liaison"]
+
+    ctrl = make_controller(tmp_path)
+    assert ctrl.view.actionDark.isChecked()
+    assert ctrl.capture_settings().view == "Graticule seul"
+    assert ctrl.watch_settings().max_count == 5
+    ctrl.view.actionDark.setChecked(False)
+    dispose(ctrl)
+
+
+def test_fenetre_d_options(tmp_path):
+    ctrl = make_controller(tmp_path)
+    dialog = options_panel.OptionsPannel(ctrl.schema, ctrl.options, ctrl.view)
+    assert dialog.getOptions() == {"captures_dir": str(tmp_path / "captures"),
+                                   "remote_file": "C:/Temp/TektroWizard"}
+    dispose(ctrl)
+
+
+def test_tester_la_liaison_simulee(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.test_link()
+    assert "DPO7054C" in ctrl.params.child("Liaison")["Appareil"]
+    assert ctrl.params.child("Surveillance")["Déclenchement"] == "NORMAL"
+    assert ctrl.errors == []
+    dispose(ctrl)
+
+
+def test_surveillance_capture_et_enregistre(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.params.child("Surveillance", "Délai avant capture").setValue(0.0)
+    ctrl.view.actionWatch.trigger()
+    assert ctrl.watching
+    assert ctrl.view.actionWatch.text() == "Arrêter"
+    assert not ctrl.view.actionTestLink.isEnabled()
+    wait_for(lambda: ctrl.capture_model.rowCount() >= 3)
+    ctrl.view.actionWatch.trigger()
+    wait_for(lambda: not ctrl.watching)
+    assert ctrl.errors == []
+    assert ctrl.view.actionWatch.text() == "Démarrer"
+
+    count = ctrl.capture_model.rowCount()
+    files = sorted(ctrl.session.folder.glob("*.png"))
+    assert len(files) == count == len(ctrl.session)
+    assert ctrl.params.child("Surveillance")["Images de la séance"] == count
+    index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
+    assert "DPO7054C" in index["appareil"]
+    assert len(index["captures"]) == count
+    # la dernière capture est sélectionnée et affichée
+    assert ctrl.view.captureList.currentIndex().row() == count - 1
+    assert ctrl.view.image.has_image()
+    dispose(ctrl)
+
+
+def test_nombre_maximal(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.params.child("Surveillance", "Délai avant capture").setValue(0.0)
+    ctrl.params.child("Surveillance", "Nombre maximal").setValue(2)
+    ctrl.start_watch()
+    wait_for(lambda: not ctrl.watching)
+    assert len(ctrl.session) == 2
+    dispose(ctrl)
+
+
+def test_fermeture_pendant_la_surveillance(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.start_watch()
+    wait_for(lambda: ctrl.capture_model.rowCount() >= 1)
+    dispose(ctrl)                  # arrête la surveillance avant la destruction
+    assert (tmp_path / "settings.json").exists()
+
+
+def test_mode_auto_signale(tmp_path):
+    from controller.watcher import WatchWorker
+    from instrument.dpo7000 import SimulatedScope
+    ctrl = make_controller(tmp_path)
+    ctrl._make_worker = lambda watch: WatchWorker(
+        watch, ctrl, instrument=SimulatedScope(delay=(0.0, 0.01), trigger_mode="AUTO"))
+    ctrl.start_watch()
+    wait_for(lambda: not ctrl.watching)
+    assert "NORMAL" in ctrl.errors[0]
+    dispose(ctrl)

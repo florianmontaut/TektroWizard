@@ -1,0 +1,335 @@
+# controller/main_controller.py
+"""
+Relie la fenêtre, les réglages, la surveillance de l'oscilloscope et l'enregistrement.
+
+    - « Démarrer » lance un WatchWorker : à chaque déclenchement, l'image arrive ici, est
+      enregistrée aussitôt dans le dossier de la séance, puis affichée ;
+    - la liste de gauche montre les captures de la séance en cours (ou de la dernière).
+"""
+from __future__ import annotations
+
+import pathlib
+
+from pyqtgraph.parametertree import Parameter
+from PyQt6 import QtCore, QtGui, QtWidgets
+
+from controller.watcher import WatchSettings, WatchWorker
+from instrument import dpo7000
+from instrument.dpo7000 import CaptureSettings, InstrumentError, open_instrument
+from model.capture_session import CaptureSession, SessionError
+from qtsocle import options_panel, settings, theme
+from ressources import app_settings
+
+APP = "TektroWizard"
+PATH_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
+
+# paramètres readonly : affichage seulement, jamais enregistrés
+STATE_PARAMS = ("Appareil", "Déclenchement", "Images de la séance")
+
+
+class MainController(QtCore.QObject):
+
+    def __init__(self, view, data_dir):
+        super().__init__()
+        self.view = view
+        self.data_dir = pathlib.Path(data_dir)
+        self.settings_path = self.data_dir / "settings.json"
+        self.schema = app_settings.schema(str(self.data_dir / "captures"))
+        # réglages : valeurs par défaut du schéma, remplacées par celles enregistrées
+        self.options = settings.load(self.settings_path,
+                                     {"dark_mode": False, "parameters": {},
+                                      **options_panel.schema_defaults(self.schema)})
+        self.session: CaptureSession | None = None
+        self._worker: WatchWorker | None = None
+        self._closed = False
+
+        # modèle Qt parenté à sa vue : détruit avec elle, dans l'ordre
+        self.capture_model = QtGui.QStandardItemModel(view.captureList)
+        view.captureList.setModel(self.capture_model)
+
+        self._init_parameters()
+
+        # slots en méthodes liées (pas de lambda qui garderait le contrôleur en vie)
+        view.actionTestLink.triggered.connect(self.test_link)
+        view.actionWatch.triggered.connect(self.toggle_watch)
+        view.actionOpenFolder.triggered.connect(self.open_folder)
+        view.actionCopy.triggered.connect(self.copy_image)
+        view.actionOptions.triggered.connect(self.edit_options)
+        view.actionDark.toggled.connect(self.set_dark_mode)
+        view.captureList.selectionModel().currentChanged.connect(self._on_current_changed)
+        view.closing.connect(self._on_closing)
+
+        view.actionDark.setChecked(bool(self.options["dark_mode"]))
+        self.apply_theme()
+        self._update_actions()
+
+    # ------------------------------------------------------------ paramètres
+    def _init_parameters(self):
+        self.params = Parameter.create(name="Réglages", type="group", children=[
+            dict(name="Liaison", type="group", children=[
+                dict(name="Type", type="list", limits=list(dpo7000.LINKS),
+                     value=dpo7000.LINK_SIMULATION),
+                dict(name="Adresse GPIB", type="int", value=dpo7000.DEFAULT_ADDRESS,
+                     limits=(0, 30)),
+                dict(name="Appareil", type="str", value="", readonly=True),
+            ]),
+            dict(name="Image", type="group", children=[
+                dict(name="Contenu", type="list", limits=list(dpo7000.VIEWS),
+                     value=next(iter(dpo7000.VIEWS))),
+                dict(name="Rendu", type="list", limits=list(dpo7000.IMAGES),
+                     value=next(iter(dpo7000.IMAGES))),
+                dict(name="Format", type="list", limits=list(dpo7000.FORMATS),
+                     value="PNG"),
+            ]),
+            dict(name="Surveillance", type="group", children=[
+                dict(name="Forcer le mode NORMAL", type="bool", value=False,
+                     tip="Passe le déclenchement de l'oscilloscope en NORMAL s'il est en AUTO"),
+                dict(name="Délai avant capture", type="float", value=0.3, step=0.1,
+                     limits=(0.0, 10.0), suffix="s",
+                     tip="Laisse l'oscilloscope finir d'afficher l'acquisition"),
+                dict(name="Intervalle minimal", type="float", value=0.0, step=0.5,
+                     limits=(0.0, 3600.0), suffix="s",
+                     tip="Durée minimale entre deux captures"),
+                dict(name="Nombre maximal", type="int", value=0, limits=(0, 100000),
+                     tip="Arrêt après ce nombre d'images (0 : sans limite)"),
+                dict(name="Déclenchement", type="str", value="", readonly=True),
+                dict(name="Images de la séance", type="int", value=0, readonly=True),
+            ]),
+        ])
+        self._restore_parameters(self.options.get("parameters", {}))
+        self.view.parameters.setParameters(self.params, showTop=False)
+
+    def _restore_parameters(self, saved: dict):
+        for group, values in saved.items():
+            if group not in self.params.names or not isinstance(values, dict):
+                continue
+            for name, value in values.items():
+                child = self.params.child(group)
+                if name in child.names and name not in STATE_PARAMS:
+                    try:
+                        child.child(name).setValue(value)
+                    except Exception:
+                        pass                    # valeur d'une ancienne version
+
+    def _parameter_values(self) -> dict:
+        return {group.name(): {p.name(): p.value() for p in group.children()
+                               if p.name() not in STATE_PARAMS}
+                for group in self.params.children()}
+
+    def _set_state(self, name: str, value):
+        group = "Liaison" if name == "Appareil" else "Surveillance"
+        self.params.child(group, name).setValue(value)
+
+    def capture_settings(self) -> CaptureSettings:
+        image = self.params.child("Image")
+        return CaptureSettings(image_format=image["Format"], view=image["Contenu"],
+                               image=image["Rendu"],
+                               remote_file=self.options["remote_file"])
+
+    def watch_settings(self) -> WatchSettings:
+        link, watch = self.params.child("Liaison"), self.params.child("Surveillance")
+        return WatchSettings(link=link["Type"], address=link["Adresse GPIB"],
+                             capture=self.capture_settings(),
+                             settle=watch["Délai avant capture"],
+                             min_interval=watch["Intervalle minimal"],
+                             max_count=watch["Nombre maximal"],
+                             force_normal=watch["Forcer le mode NORMAL"])
+
+    # ------------------------------------------------------------ liaison
+    def test_link(self):
+        """Ouvre la liaison, lit l'identification et le mode de déclenchement, referme."""
+        link = self.params.child("Liaison")
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
+        try:
+            with open_instrument(link["Type"], link["Adresse GPIB"]) as scope:
+                identity = scope.identify()
+                mode = scope.trigger_mode()
+        except InstrumentError as error:
+            identity = mode = None
+            message = str(error)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        self._set_state("Appareil", identity or "ERREUR")
+        self._set_state("Déclenchement", mode or "")
+        if identity is None:
+            self._error(message)
+        elif mode != dpo7000.TRIGGER_NORMAL:
+            self._status(f"Liaison OK : {identity}. Attention : déclenchement en mode {mode}.")
+        else:
+            self._status(f"Liaison OK : {identity}")
+
+    # ------------------------------------------------------------ surveillance
+    @property
+    def watching(self) -> bool:
+        return self._worker is not None
+
+    def toggle_watch(self):
+        if self.watching:
+            self.stop_watch()
+        else:
+            self.start_watch()
+
+    def start_watch(self):
+        if self.watching:
+            return
+        watch = self.watch_settings()
+        try:
+            watch.capture.validate()
+        except InstrumentError as error:
+            self._error(str(error))
+            return
+        self.session = CaptureSession(self.options["captures_dir"],
+                                      capture_settings=watch.capture.to_dict())
+        self.capture_model.clear()
+        self.view.image.clear_image("En attente d'un déclenchement...")
+        self._set_state("Images de la séance", 0)
+        self._worker = self._make_worker(watch)
+        self._worker.connected.connect(self._on_connected)
+        self._worker.armed.connect(self._on_armed)
+        self._worker.captured.connect(self._on_captured)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.stopped.connect(self._on_stopped)
+        self._worker.finished.connect(self._on_worker_finished)
+        self._set_running_state("Connexion...")
+        self._update_actions()
+        self._worker.start()
+
+    def _make_worker(self, watch: WatchSettings) -> WatchWorker:
+        """Point d'entrée des tests (instrument simulé plus rapide)."""
+        return WatchWorker(watch, self)
+
+    def stop_watch(self):
+        if self._worker is not None:
+            self._worker.cancel()
+            self._set_running_state("Arrêt...")
+
+    def _on_connected(self, identity: str):
+        self._set_state("Appareil", identity)
+        if self.session is not None:
+            self.session.instrument = identity
+
+    def _on_armed(self):
+        count = len(self.session) if self.session else 0
+        self._set_running_state(f"Armé, en attente d'un déclenchement ({count} image(s))")
+
+    def _on_captured(self, data: bytes, when):
+        if self._closed or self.session is None:
+            return
+        # extension d'après le contenu reçu (la simulation renvoie toujours du PNG)
+        image_format = (dpo7000.image_format_of(data)
+                        or self.session.capture_settings.get("image_format", "PNG"))
+        extension = dpo7000.EXTENSIONS[image_format]
+        try:
+            path = self.session.add(data, extension, when)
+        except SessionError as error:
+            self.stop_watch()
+            self._error(f"La capture n'a pas pu être enregistrée.\n{error}")
+            return
+        self._add_item(path, data, when)
+        self._set_state("Images de la séance", len(self.session))
+        self._status(f"Capture n°{len(self.session)} à {when:%H:%M:%S} : {path.name}")
+
+    def _on_failed(self, message: str):
+        if not self._closed:
+            self._error(message)
+
+    def _on_stopped(self, count: int):
+        if self._closed:
+            return
+        folder = self.session.folder if self.session and len(self.session) else None
+        self._status(f"Surveillance arrêtée : {count} image(s)"
+                     + (f" dans {folder}" if folder else "") + ".", 0)
+        if self.capture_model.rowCount() == 0:
+            self.view.image.clear_image()
+
+    def _on_worker_finished(self):
+        self._worker = None
+        if not self._closed:
+            self.view.stateLabel.setText("Arrêté")
+            self._update_actions()
+
+    def _set_running_state(self, text: str):
+        self.view.stateLabel.setText(text)
+
+    def _update_actions(self):
+        v = self.view
+        v.actionWatch.setText("Arrêter" if self.watching else "Démarrer")
+        theme.set_action_icon(v.actionWatch, "stop" if self.watching else "play")
+        v.actionTestLink.setEnabled(not self.watching)
+        self.params.child("Liaison").setOpts(enabled=not self.watching)
+        self.params.child("Image").setOpts(enabled=not self.watching)
+
+    # ------------------------------------------------------------ captures
+    def _add_item(self, path: pathlib.Path, data: bytes, when):
+        pixmap = QtGui.QPixmap()
+        pixmap.loadFromData(data)
+        item = QtGui.QStandardItem(f"{path.stem.split('_', 1)[0]}  {when:%H:%M:%S}")
+        item.setData(str(path), PATH_ROLE)
+        item.setToolTip(str(path))
+        if not pixmap.isNull():
+            item.setIcon(QtGui.QIcon(pixmap.scaled(
+                self.view.captureList.iconSize(), QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation)))
+        self.capture_model.appendRow(item)
+        # la dernière capture s'affiche (la sélection suit l'arrivée des images)
+        self.view.captureList.setCurrentIndex(item.index())
+        self.view.captureList.scrollTo(item.index())
+
+    def _on_current_changed(self, current, _previous):
+        if not current.isValid():
+            return
+        pixmap = QtGui.QPixmap(current.data(PATH_ROLE))
+        if pixmap.isNull():
+            self.view.image.clear_image("Image illisible")
+        else:
+            self.view.image.set_image(pixmap)
+
+    def copy_image(self):
+        index = self.view.captureList.currentIndex()
+        if index.isValid():
+            pixmap = QtGui.QPixmap(index.data(PATH_ROLE))
+            QtWidgets.QApplication.clipboard().setPixmap(pixmap)
+            self._status("Image copiée dans le presse-papiers.")
+
+    def open_folder(self):
+        folder = (self.session.folder if self.session and self.session.folder.exists()
+                  else pathlib.Path(self.options["captures_dir"]))
+        folder.mkdir(parents=True, exist_ok=True)
+        QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(folder)))
+
+    # ------------------------------------------------------------ thème
+    def set_dark_mode(self, enabled: bool):
+        self.options["dark_mode"] = bool(enabled)
+        self.apply_theme()
+
+    def apply_theme(self):
+        theme.apply(QtWidgets.QApplication.instance(), self.options["dark_mode"],
+                    extra_qss=theme.ITEM_VIEW_QSS)
+        self.view.refresh_theme()
+
+    # ------------------------------------------------------------ réglages
+    def edit_options(self):
+        options = {k: v for k, v in self.options.items() if k not in ("dark_mode", "parameters")}
+        dialog = options_panel.OptionsPannel(self.schema, options, self.view)
+        if dialog.exec():
+            self.options.update(dialog.getOptions())
+            self.save_settings()
+
+    def save_settings(self):
+        self.options["parameters"] = self._parameter_values()
+        settings.save(self.settings_path, self.options)
+
+    def _on_closing(self):
+        self._closed = True
+        if self._worker is not None:
+            self._worker.cancel()
+            # un transfert GPIB en cours n'est pas interrompu : au pire, délai VISA
+            self._worker.wait(dpo7000.DPO7000.TIMEOUT_MS + 5000)
+        self.save_settings()
+
+    # ------------------------------------------------------------ messages
+    def _status(self, text: str, timeout: int = 8000):
+        self.view.statusBar().showMessage(text, timeout)
+
+    def _error(self, text: str):
+        QtWidgets.QMessageBox.warning(self.view, APP, text)

@@ -1,0 +1,64 @@
+# TektroWizard
+
+Récupère les captures d'écran d'un oscilloscope **Tektronix DPO7054C** (GPIB) à chaque
+déclenchement : l'oscilloscope est armé en acquisition unique, l'application attend le
+déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
+
+## Matériel
+
+- Interface USB-GPIB Keysight 82357B, Keysight IO Libraries (implémentation VISA).
+- Oscilloscope : GPIB en « Talk/Listen », adresse 22 (réglable dans l'application).
+- Déclenchement en mode **NORMAL** : en AUTO, chaque balayage automatique donnerait une
+  image (l'application refuse de démarrer, sauf si « Forcer le mode NORMAL » est coché).
+
+## Lancer
+
+```
+pip install -e ..\qtsocle
+pip install -r requirements.txt
+python main.py
+python -m pytest tests
+```
+
+Avant le premier usage sur l'appareil, l'essai pas à pas de la liaison :
+
+```
+python tools\essai_liaison.py --adresse 22
+```
+
+## Utilisation
+
+1. *Tester la liaison* : lit l'identification et le mode de déclenchement.
+2. Choisir le contenu de l'image (écran complet, sans menus, graticule seul), le rendu
+   (fond noir ou économie d'encre) et le format.
+3. *Démarrer* : chaque déclenchement donne une image, affichée et enregistrée aussitôt.
+   Les événements qui surviennent pendant le transfert d'une image (environ une seconde)
+   sont perdus : l'outil récupère des images, il ne compte pas d'événements.
+4. *Arrêter* : l'état d'acquisition de l'oscilloscope (RUN/STOP, mode d'arrêt) est rétabli.
+
+Réglages de surveillance : délai avant capture (le temps que l'écran se redessine),
+intervalle minimal entre deux images, nombre maximal d'images.
+
+## Où sont les captures
+
+Une séance = un dossier daté, dans le répertoire des captures (Options) :
+
+```
+captures\2026-12-15_143012\
+    0001_14h30m17.482s.png
+    0002_14h31m02.118s.png
+    index.json        appareil, réglages, liste des images
+```
+
+| Lancement | Réglages, captures, journal des erreurs |
+|---|---|
+| Depuis les sources | `donnees_locales\` (ignoré par git) |
+| Depuis l'exécutable | `%APPDATA%\TektroWizard\` |
+
+## Construire l'exécutable
+
+```
+build_exe.bat
+```
+
+Le résultat est `dist\TektroWizard.exe`, un seul fichier à diffuser.

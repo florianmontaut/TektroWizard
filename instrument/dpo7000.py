@@ -1,0 +1,407 @@
+# instrument/dpo7000.py
+"""
+Pilote de l'oscilloscope Tektronix DPO7054C (série DPO7000C, TekScope 10.x) en GPIB, et un
+oscilloscope simulé pour travailler sans l'appareil.
+
+Principe d'une capture (voir controller/watcher.py) :
+    1. arm()           : acquisition unique (ACQuire:STOPAfter SEQuence) puis RUN ;
+    2. is_triggered()  : ACQuire:STATE? repasse à 0 quand l'acquisition est faite, c'est-à-
+                         dire après un déclenchement (en mode NORMAL) ;
+    3. screenshot()    : l'oscillo enregistre son écran dans un fichier (EXPort), que l'on
+                         rapatrie par GPIB (FILESystem:READFile) puis efface.
+
+À VALIDER sur l'appareil (tools/essai_liaison.py) :
+    - FILESystem:READFile sur ce firmware, et la forme de sa réponse (octets bruts ou bloc
+      IEEE 488.2 « #N... ») : les deux sont acceptés ;
+    - les valeurs de EXPort:VIEW et EXPort:IMAGe ;
+    - le dossier du fichier temporaire sur le disque de l'oscillo.
+"""
+from __future__ import annotations
+
+import random
+import struct
+import time
+import zlib
+from dataclasses import asdict, dataclass
+
+# contenu de l'image : libellé affiché -> valeur de EXPort:VIEW
+VIEWS = {
+    "Écran complet (avec menus)": "FULLSCREEN",
+    "Écran sans menus (courbes et mesures)": "FULLNOMENU",
+    "Graticule seul": "GRATICULE",
+}
+# rendu : libellé affiché -> valeur de EXPort:IMAGe
+IMAGES = {
+    "Normal (fond noir)": "NORMAL",
+    "Économie d'encre (fond blanc)": "INKSAVER",
+}
+FORMATS = ("PNG", "JPEG", "BMP")
+EXTENSIONS = {"PNG": ".png", "JPEG": ".jpg", "BMP": ".bmp"}
+
+LINK_SIMULATION = "Simulation"
+LINK_GPIB = "GPIB"
+LINKS = (LINK_SIMULATION, LINK_GPIB)
+DEFAULT_ADDRESS = 22
+
+# fichier écrit puis effacé sur le disque de l'oscillo (extension ajoutée selon le format)
+DEFAULT_REMOTE_FILE = "C:/Temp/TektroWizard"
+
+TRIGGER_NORMAL = "NORMAL"
+
+
+class InstrumentError(Exception):
+    pass
+
+
+class Cancelled(Exception):
+    """Surveillance arrêtée par l'utilisateur."""
+
+
+@dataclass
+class CaptureSettings:
+    image_format: str = "PNG"
+    view: str = "Écran complet (avec menus)"
+    image: str = "Normal (fond noir)"
+    remote_file: str = DEFAULT_REMOTE_FILE
+
+    def validate(self) -> None:
+        if self.image_format not in FORMATS:
+            raise InstrumentError(f"Format d'image inconnu : {self.image_format}")
+        if self.view not in VIEWS:
+            raise InstrumentError(f"Contenu d'image inconnu : {self.view}")
+        if self.image not in IMAGES:
+            raise InstrumentError(f"Rendu d'image inconnu : {self.image}")
+        if not self.remote_file.strip():
+            raise InstrumentError("Fichier temporaire de l'oscilloscope non renseigné.")
+
+    @property
+    def extension(self) -> str:
+        return EXTENSIONS[self.image_format]
+
+    @property
+    def remote_path(self) -> str:
+        return self.remote_file.strip() + self.extension
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# --------------------------------------------------------------------------- outils
+def wait_until(condition, timeout: float | None, cancel=None, period: float = 0.15) -> bool:
+    """
+    Interroge condition() toutes les period secondes jusqu'à ce qu'elle soit vraie (True),
+    ou jusqu'à timeout secondes (False ; None : sans limite). Lève Cancelled si cancel()
+    devient vrai.
+    """
+    start = time.monotonic()
+    while True:
+        if cancel is not None and cancel():
+            raise Cancelled()
+        if condition():
+            return True
+        elapsed = time.monotonic() - start
+        if timeout is not None and elapsed >= timeout:
+            return False
+        delay = period if timeout is None else min(period, max(timeout - elapsed, 0.0))
+        time.sleep(delay)
+
+
+def sleep(duration: float, cancel=None) -> None:
+    """Pause annulable."""
+    wait_until(lambda: False, duration, cancel)
+
+
+def parse_block(data: bytes) -> bytes:
+    """
+    Contenu d'un fichier reçu de l'oscillo : bloc IEEE 488.2 « #<n><longueur><octets> »,
+    « #0<octets> », ou octets bruts. Le caractère de fin éventuel est retiré.
+    """
+    if data[:1] == b"#" and len(data) >= 2 and data[1:2].isdigit():
+        digits = int(data[1:2])
+        if digits == 0:
+            return trim_image(data[2:])
+        size = int(data[2:2 + digits])
+        body = data[2 + digits:2 + digits + size]
+        if len(body) != size:
+            raise InstrumentError(f"Fichier incomplet : {len(body)} octets reçus sur {size}.")
+        return body
+    return trim_image(data)
+
+
+def trim_image(data: bytes) -> bytes:
+    """Retire ce qui suit la fin d'une image PNG, JPEG ou BMP (caractère de fin GPIB)."""
+    if data.startswith(b"\x89PNG"):
+        end = data.rfind(b"IEND")
+        if end >= 0:
+            return data[:end + 8]             # « IEND » puis son CRC sur 4 octets
+    elif data.startswith(b"\xff\xd8"):
+        end = data.rfind(b"\xff\xd9")
+        if end >= 0:
+            return data[:end + 2]
+    elif data.startswith(b"BM") and len(data) >= 6:
+        size = struct.unpack("<I", data[2:6])[0]
+        if 0 < size <= len(data):
+            return data[:size]
+    return data.rstrip(b"\r\n")
+
+
+def image_format_of(data: bytes) -> str | None:
+    """Format reconnu d'après les premiers octets, ou None."""
+    if data.startswith(b"\x89PNG"):
+        return "PNG"
+    if data.startswith(b"\xff\xd8"):
+        return "JPEG"
+    if data.startswith(b"BM"):
+        return "BMP"
+    return None
+
+
+# --------------------------------------------------------------------------- appareil réel
+class DPO7000:
+    """DPO7054C via VISA (Keysight IO Libraries, interface 82357B)."""
+
+    TIMEOUT_MS = 20000          # le transfert d'une image prend de l'ordre d'une seconde
+    CHUNK_SIZE = 1024 * 1024
+
+    def __init__(self, address: int = DEFAULT_ADDRESS, board: int = 0):
+        self.resource = f"GPIB{board}::{int(address)}::INSTR"
+        self._rm = None
+        self._inst = None
+        self._saved_state = None
+
+    # -- liaison
+    def open(self) -> None:
+        try:
+            import pyvisa
+        except ImportError as error:
+            raise InstrumentError("Le paquet pyvisa n'est pas installé.") from error
+        try:
+            self._rm = pyvisa.ResourceManager()
+            self._inst = self._rm.open_resource(self.resource)
+            self._inst.timeout = self.TIMEOUT_MS
+            self._inst.chunk_size = self.CHUNK_SIZE
+            self._inst.write_termination = "\n"
+            self._inst.read_termination = "\n"
+            self._inst.clear()                # vide une réponse restée en attente
+        except Exception as error:
+            self.close()
+            raise InstrumentError(f"Ouverture de {self.resource} impossible : {error}") \
+                from error
+
+    def close(self) -> None:
+        """Rend la main à la face avant (GTL) et ferme la liaison."""
+        if self._inst is not None:
+            try:
+                from pyvisa import constants
+                self._inst.control_ren(constants.RENLineOperation.address_gtl)
+            except Exception:
+                pass            # retour en local non critique
+            try:
+                self._inst.close()
+            except Exception:
+                pass
+        if self._rm is not None:
+            try:
+                self._rm.close()
+            except Exception:
+                pass
+        self._inst = self._rm = None
+
+    def __enter__(self):
+        self.open()
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def _write(self, command: str) -> None:
+        try:
+            self._inst.write(command)
+        except Exception as error:
+            raise InstrumentError(f"Envoi de « {command} » impossible : {error}") from error
+
+    def _query(self, command: str) -> str:
+        try:
+            return self._inst.query(command).strip()
+        except Exception as error:
+            raise InstrumentError(f"Pas de réponse à « {command} » : {error}") from error
+
+    def _read_raw(self) -> bytes:
+        try:
+            return self._inst.read_raw()      # jusqu'à EOI, sans tenir compte de LF
+        except Exception as error:
+            raise InstrumentError(f"Lecture du fichier impossible : {error}") from error
+
+    # -- commandes
+    def identify(self) -> str:
+        return self._query("*IDN?")
+
+    def trigger_mode(self) -> str:
+        """AUTO ou NORMAL."""
+        mode = self._query("TRIGger:A:MODe?").upper()
+        return TRIGGER_NORMAL if mode.startswith("NORM") else mode
+
+    def set_trigger_normal(self) -> None:
+        self._write("TRIGger:A:MODe NORMal")
+
+    def prepare(self) -> None:
+        """Mémorise l'état d'acquisition, rétabli par restore() en fin de surveillance."""
+        self._saved_state = (self._query("ACQuire:STOPAfter?"),
+                             self._query("ACQuire:STATE?"))
+        self._write("*CLS")
+
+    def restore(self) -> None:
+        if self._saved_state is None:
+            return
+        stop_after, state = self._saved_state
+        self._saved_state = None
+        self._write(f"ACQuire:STOPAfter {stop_after}")
+        self._write(f"ACQuire:STATE {state}")
+
+    def arm(self) -> None:
+        """Acquisition unique : l'oscillo attend le prochain déclenchement."""
+        self._write("ACQuire:STOPAfter SEQuence")
+        self._write("ACQuire:STATE RUN")
+
+    def disarm(self) -> None:
+        self._write("ACQuire:STATE STOP")
+
+    def is_triggered(self) -> bool:
+        """Vrai quand l'acquisition armée par arm() est terminée."""
+        return self._query("ACQuire:STATE?").strip() in ("0", "STOP", "OFF")
+
+    def screenshot(self, settings: CaptureSettings) -> bytes:
+        """Image de l'écran, au format demandé."""
+        settings.validate()
+        path = settings.remote_path
+        folder = path.rsplit("/", 1)[0] if "/" in path else ""
+        if folder:
+            # erreur sans conséquence si le dossier existe : effacée par *CLS
+            self._write(f'FILESystem:MKDir "{folder}"')
+            self._write("*CLS")
+        for command in (f"EXPort:FORMat {settings.image_format}",
+                        f"EXPort:VIEW {VIEWS[settings.view]}",
+                        f"EXPort:IMAGe {IMAGES[settings.image]}",
+                        f'EXPort:FILEName "{path}"',
+                        "EXPort STARt"):
+            self._write(command)
+        self._query("*OPC?")                  # attend que le fichier soit écrit
+        self._write(f'FILESystem:READFile "{path}"')
+        data = parse_block(self._read_raw())
+        self._write(f'FILESystem:DELEte "{path}"')
+        if image_format_of(data) is None:
+            raise InstrumentError(f"Fichier reçu illisible ({len(data)} octets, début : "
+                                  f"{data[:16]!r}).")
+        return data
+
+
+# --------------------------------------------------------------------------- simulation
+class SimulatedScope:
+    """
+    Faux DPO7054C : en mode NORMAL, un déclenchement survient au hasard 1 à 4 s après
+    l'armement ; l'image est un oscillogramme généré (PNG, quel que soit le format choisi).
+    """
+    DELAY = (1.0, 4.0)
+    WIDTH, HEIGHT = 640, 400
+
+    def __init__(self, seed=None, trigger_mode: str = TRIGGER_NORMAL, delay=None):
+        self._rng = random.Random(seed)
+        self.mode = trigger_mode
+        self.delay = delay or self.DELAY
+        self._fires_at = None
+        self.count = 0
+
+    def open(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def identify(self) -> str:
+        return "TEKTRONIX,DPO7054C,SIMULATION,CF:91.1CT FV:10.5.3 Build 1"
+
+    def trigger_mode(self) -> str:
+        return self.mode
+
+    def set_trigger_normal(self) -> None:
+        self.mode = TRIGGER_NORMAL
+
+    def prepare(self) -> None:
+        pass
+
+    def restore(self) -> None:
+        self._fires_at = None
+
+    def arm(self) -> None:
+        self._fires_at = time.monotonic() + self._rng.uniform(*self.delay)
+
+    def disarm(self) -> None:
+        self._fires_at = None
+
+    def is_triggered(self) -> bool:
+        return self._fires_at is not None and time.monotonic() >= self._fires_at
+
+    def screenshot(self, settings: CaptureSettings) -> bytes:
+        settings.validate()
+        self.count += 1
+        return simulated_png(self.WIDTH, self.HEIGHT, self._rng.uniform(1.5, 4.0),
+                             self._rng.uniform(0.0, 6.28),
+                             white=IMAGES[settings.image] == "INKSAVER")
+
+
+def simulated_png(width: int, height: int, periods: float, phase: float,
+                  white: bool = False) -> bytes:
+    """Oscillogramme : graticule 10 x 8 et une sinusoïde amortie, en PNG (sans numpy)."""
+    import math
+    background = (255, 255, 255) if white else (0, 0, 0)
+    grid = (190, 190, 190) if white else (70, 70, 70)
+    trace = (200, 150, 0) if white else (255, 220, 0)
+    rows = [bytearray(bytes(background) * width) for _ in range(height)]
+
+    def put(x, y, color):
+        if 0 <= x < width and 0 <= y < height:
+            rows[y][3 * x:3 * x + 3] = bytes(color)
+
+    for i in range(11):
+        x = min(i * width // 10, width - 1)
+        for y in range(0, height, 3):
+            put(x, y, grid)
+    for j in range(9):
+        y = min(j * height // 8, height - 1)
+        for x in range(0, width, 3):
+            put(x, y, grid)
+    previous = None
+    for x in range(width):
+        t = x / width
+        value = math.exp(-2.5 * t) * math.sin(2 * math.pi * periods * t + phase)
+        y = int(height / 2 - value * height * 0.38)
+        span = range(min(y, previous), max(y, previous) + 1) if previous is not None else (y,)
+        for yy in span:
+            put(x, yy, trace)
+            put(x, yy + 1, trace)
+        previous = y
+
+    raw = b"".join(b"\x00" + bytes(row) for row in rows)
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def open_instrument(link: str, address: int = DEFAULT_ADDRESS):
+    """Oscilloscope (non encore ouvert) pour le type de liaison choisi."""
+    if link == LINK_SIMULATION:
+        return SimulatedScope()
+    if link == LINK_GPIB:
+        return DPO7000(address)
+    raise InstrumentError(f"Type de liaison inconnu : {link}")
