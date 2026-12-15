@@ -109,7 +109,7 @@ def test_mode_auto_signale(tmp_path):
     from controller.watcher import WatchWorker
     from instrument.dpo7000 import SimulatedScope
     ctrl = make_controller(tmp_path)
-    ctrl._make_worker = lambda watch: WatchWorker(
+    ctrl._make_worker = lambda watch, snapshot_only=False: WatchWorker(
         watch, ctrl, instrument=SimulatedScope(delay=(0.0, 0.01), trigger_mode="AUTO"))
     ctrl.start_watch()
     wait_for(lambda: not ctrl.watching)
@@ -125,4 +125,38 @@ def test_ancien_libelle_ignore(tmp_path):
     assert ctrl.capture_settings().view == VIEW_GRATICULE      # valeur par défaut
     assert ctrl.capture_settings().image_format == "JPEG"
     ctrl.capture_settings().validate()
+    dispose(ctrl)
+
+
+def test_capture_immediate_hors_surveillance(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.view.actionSnapshot.trigger()
+    assert not ctrl.view.actionWatch.isEnabled()          # pendant la capture
+    wait_for(lambda: ctrl._snapshot is None)
+    ctrl.capture_now()                                    # même séance
+    wait_for(lambda: ctrl._snapshot is None)
+    assert ctrl.errors == [] and len(ctrl.session) == 2
+    assert ctrl.view.actionWatch.isEnabled()
+    index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
+    assert [c["origine"] for c in index["captures"]] == ["manuelle", "manuelle"]
+    assert "oscilloscope" in index["captures"][0]
+    assert "manuelle" in ctrl.capture_model.item(0).text()
+    dispose(ctrl)
+
+
+def test_capture_immediate_pendant_la_surveillance(tmp_path):
+    from controller.watcher import WatchWorker
+    from instrument.dpo7000 import SimulatedScope
+    ctrl = make_controller(tmp_path)
+    ctrl._make_worker = lambda watch, snapshot_only=False: WatchWorker(
+        watch, ctrl, instrument=SimulatedScope(delay=(3600.0, 3600.0)))
+    ctrl.start_watch()
+    wait_for(lambda: ctrl.view.stateLabel.text().startswith("Armé"))
+    ctrl.capture_now()
+    wait_for(lambda: ctrl.capture_model.rowCount() == 1)
+    assert ctrl.watching                                  # la surveillance continue
+    ctrl.stop_watch()
+    wait_for(lambda: not ctrl.watching)
+    index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
+    assert index["captures"][0]["origine"] == "manuelle"
     dispose(ctrl)

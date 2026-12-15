@@ -8,19 +8,24 @@ from qtsocle import testing
 FAST = (0.0, 0.01)
 
 
-def run_worker(scope, cancel_after=None, **options):
+def run_worker(scope, cancel_after=None, snapshot_only=False, snapshot_after=None,
+               **options):
     """Lance la boucle dans le fil courant ; renvoie (images, erreurs, nombre final)."""
     testing.get_app()
     options.setdefault("settle", 0.0)
     worker = WatchWorker(WatchSettings(link="Simulation", address=22,
                                        capture=CaptureSettings(), **options),
-                         instrument=scope)
+                         instrument=scope, snapshot_only=snapshot_only)
     images, errors, stopped = [], [], []
     states = run_worker.states = []
-    worker.captured.connect(lambda data, when, state: images.append((data, when)))
-    worker.captured.connect(lambda data, when, state: states.append(state))
+    origins = run_worker.origins = []
+    worker.captured.connect(lambda data, when, state, origin: images.append((data, when)))
+    worker.captured.connect(lambda data, when, state, origin: states.append(state))
+    worker.captured.connect(lambda data, when, state, origin: origins.append(origin))
     worker.failed.connect(errors.append)
     worker.stopped.connect(stopped.append)
+    if snapshot_after is not None:
+        threading.Timer(snapshot_after, worker.request_snapshot).start()
     if cancel_after is not None:
         threading.Timer(cancel_after, worker.cancel).start()
     worker.run()
@@ -72,3 +77,25 @@ def test_reglages_lus_a_chaque_capture():
     assert run_worker.states[0]["channels"]["CH1"]["displayed"] is True
     run_worker(SimulatedScope(seed=0, delay=FAST), max_count=1, read_state=False)
     assert run_worker.states == [None]
+
+
+def test_capture_immediate_seule():
+    scope = SimulatedScope(delay=(3600.0, 3600.0))
+    images, errors, stopped = run_worker(scope, snapshot_only=True)
+    assert errors == [] and len(images) == 1 and stopped == [1]
+    assert run_worker.origins == ["manuelle"]
+    assert scope._fires_at is None              # oscilloscope ni armé ni modifié
+
+
+def test_capture_immediate_pendant_la_surveillance():
+    # aucun déclenchement : seule la capture demandée donne une image, puis on arrête
+    scope = SimulatedScope(delay=(3600.0, 3600.0))
+    images, errors, _ = run_worker(scope, snapshot_after=0.2, cancel_after=0.8)
+    assert errors == [] and len(images) == 1
+    assert run_worker.origins == ["manuelle"]
+
+
+def test_captures_immediates_hors_nombre_maximal():
+    scope = SimulatedScope(seed=0, delay=(0.3, 0.3))
+    images, _, _ = run_worker(scope, max_count=1, snapshot_after=0.1)
+    assert run_worker.origins == ["manuelle", "declenchement"]

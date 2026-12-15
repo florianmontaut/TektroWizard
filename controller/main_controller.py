@@ -13,7 +13,7 @@ import pathlib
 from pyqtgraph.parametertree import Parameter
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from controller.watcher import WatchSettings, WatchWorker
+from controller.watcher import ORIGIN_MANUAL, WatchSettings, WatchWorker
 from instrument import dpo7000
 from instrument.dpo7000 import CaptureSettings, InstrumentError, open_instrument
 from model.capture_session import CaptureSession, SessionError
@@ -40,7 +40,8 @@ class MainController(QtCore.QObject):
                                      {"dark_mode": False, "parameters": {},
                                       **options_panel.schema_defaults(self.schema)})
         self.session: CaptureSession | None = None
-        self._worker: WatchWorker | None = None
+        self._worker: WatchWorker | None = None      # surveillance
+        self._snapshot: WatchWorker | None = None    # capture immédiate hors surveillance
         self._closed = False
 
         # modèle Qt parenté à sa vue : détruit avec elle, dans l'ordre
@@ -52,6 +53,7 @@ class MainController(QtCore.QObject):
         # slots en méthodes liées (pas de lambda qui garderait le contrôleur en vie)
         view.actionTestLink.triggered.connect(self.test_link)
         view.actionWatch.triggered.connect(self.toggle_watch)
+        view.actionSnapshot.triggered.connect(self.capture_now)
         view.actionOpenFolder.triggered.connect(self.open_folder)
         view.actionCopy.triggered.connect(self.copy_image)
         view.actionOptions.triggered.connect(self.edit_options)
@@ -171,6 +173,10 @@ class MainController(QtCore.QObject):
     def watching(self) -> bool:
         return self._worker is not None
 
+    @property
+    def busy(self) -> bool:
+        return self._worker is not None or self._snapshot is not None
+
     def toggle_watch(self):
         if self.watching:
             self.stop_watch()
@@ -178,7 +184,7 @@ class MainController(QtCore.QObject):
             self.start_watch()
 
     def start_watch(self):
-        if self.watching:
+        if self.busy:
             return
         watch = self.watch_settings()
         try:
@@ -202,9 +208,46 @@ class MainController(QtCore.QObject):
         self._update_actions()
         self._worker.start()
 
-    def _make_worker(self, watch: WatchSettings) -> WatchWorker:
+    def _make_worker(self, watch: WatchSettings, snapshot_only=False) -> WatchWorker:
         """Point d'entrée des tests (instrument simulé plus rapide)."""
-        return WatchWorker(watch, self)
+        return WatchWorker(watch, self, snapshot_only=snapshot_only)
+
+    def capture_now(self):
+        """
+        Capture immédiate de l'écran (zoom, curseurs, acquisition arrêtée...) : pendant la
+        surveillance, faite par sa boucle ; sinon par une liaison ouverte pour l'occasion.
+        L'image rejoint la séance en cours (une nouvelle séance s'il n'y en a pas).
+        """
+        if self._worker is not None:
+            self._worker.request_snapshot()
+            self._status("Capture immédiate demandée...")
+            return
+        if self._snapshot is not None:
+            return
+        watch = self.watch_settings()
+        try:
+            watch.capture.validate()
+        except InstrumentError as error:
+            self._error(str(error))
+            return
+        if self.session is None:
+            self.session = CaptureSession(self.options["captures_dir"],
+                                          capture_settings=watch.capture.to_dict())
+            self.capture_model.clear()
+        self._snapshot = self._make_worker(watch, snapshot_only=True)
+        self._snapshot.connected.connect(self._on_connected)
+        self._snapshot.captured.connect(self._on_captured)
+        self._snapshot.failed.connect(self._on_failed)
+        self._snapshot.finished.connect(self._on_snapshot_finished)
+        self._set_running_state("Capture immédiate...")
+        self._update_actions()
+        self._snapshot.start()
+
+    def _on_snapshot_finished(self):
+        self._snapshot = None
+        if not self._closed:
+            self.view.stateLabel.setText("Arrêté")
+            self._update_actions()
 
     def stop_watch(self):
         if self._worker is not None:
@@ -220,7 +263,7 @@ class MainController(QtCore.QObject):
         count = len(self.session) if self.session else 0
         self._set_running_state(f"Armé, en attente d'un déclenchement ({count} image(s))")
 
-    def _on_captured(self, data: bytes, when, state=None):
+    def _on_captured(self, data: bytes, when, state=None, origin=""):
         if self._closed or self.session is None:
             return
         # extension d'après le contenu reçu (la simulation renvoie toujours du PNG)
@@ -228,15 +271,19 @@ class MainController(QtCore.QObject):
                         or self.session.capture_settings.get("image_format", "PNG"))
         extension = dpo7000.EXTENSIONS[image_format]
         try:
-            meta = {"oscilloscope": state} if state is not None else {}
+            meta = {"origine": origin} if origin else {}
+            if state is not None:
+                meta["oscilloscope"] = state
             path = self.session.add(data, extension, when, **meta)
         except SessionError as error:
             self.stop_watch()
             self._error(f"La capture n'a pas pu être enregistrée.\n{error}")
             return
-        self._add_item(path, data, when)
+        manual = origin == ORIGIN_MANUAL
+        self._add_item(path, data, when, manual)
         self._set_state("Images de la séance", len(self.session))
-        self._status(f"Capture n°{len(self.session)} à {when:%H:%M:%S} : {path.name}")
+        self._status(f"Capture{' immédiate' if manual else ''} n°{len(self.session)} à "
+                     f"{when:%H:%M:%S} : {path.name}")
 
     def _on_failed(self, message: str):
         if not self._closed:
@@ -264,15 +311,18 @@ class MainController(QtCore.QObject):
         v = self.view
         v.actionWatch.setText("Arrêter" if self.watching else "Démarrer")
         theme.set_action_icon(v.actionWatch, "stop" if self.watching else "play")
-        v.actionTestLink.setEnabled(not self.watching)
-        self.params.child("Liaison").setOpts(enabled=not self.watching)
-        self.params.child("Image").setOpts(enabled=not self.watching)
+        v.actionWatch.setEnabled(self._snapshot is None)
+        v.actionSnapshot.setEnabled(self._snapshot is None)
+        v.actionTestLink.setEnabled(not self.busy)
+        self.params.child("Liaison").setOpts(enabled=not self.busy)
+        self.params.child("Image").setOpts(enabled=not self.busy)
 
     # ------------------------------------------------------------ captures
-    def _add_item(self, path: pathlib.Path, data: bytes, when):
+    def _add_item(self, path: pathlib.Path, data: bytes, when, manual=False):
         pixmap = QtGui.QPixmap()
         pixmap.loadFromData(data)
-        item = QtGui.QStandardItem(f"{path.stem.split('_', 1)[0]}  {when:%H:%M:%S}")
+        item = QtGui.QStandardItem(f"{path.stem.split('_', 1)[0]}  {when:%H:%M:%S}"
+                                   + ("\nmanuelle" if manual else ""))
         item.setData(str(path), PATH_ROLE)
         item.setToolTip(str(path))
         if not pixmap.isNull():
@@ -330,10 +380,11 @@ class MainController(QtCore.QObject):
 
     def _on_closing(self):
         self._closed = True
-        if self._worker is not None:
-            self._worker.cancel()
-            # un transfert GPIB en cours n'est pas interrompu : au pire, délai VISA
-            self._worker.wait(dpo7000.DPO7000.TIMEOUT_MS + 5000)
+        for worker in (self._worker, self._snapshot):
+            if worker is not None:
+                worker.cancel()
+                # un transfert GPIB en cours n'est pas interrompu : au pire, délai VISA
+                worker.wait(dpo7000.DPO7000.TIMEOUT_MS + 5000)
         self.save_settings()
 
     # ------------------------------------------------------------ messages

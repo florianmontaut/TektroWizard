@@ -20,8 +20,9 @@ def make_controller(tmp_path, fast=True):
     ctrl.errors = []
     ctrl._error = ctrl.errors.append
     if fast:
-        ctrl._make_worker = lambda watch: WatchWorker(
-            watch, ctrl, instrument=SimulatedScope(seed=1, delay=(0.02, 0.05)))
+        ctrl._make_worker = lambda watch, snapshot_only=False: WatchWorker(
+            watch, ctrl, instrument=SimulatedScope(seed=1, delay=(0.02, 0.05)),
+            snapshot_only=snapshot_only)
     return ctrl
 
 

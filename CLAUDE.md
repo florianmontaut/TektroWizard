@@ -51,6 +51,12 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Capture : `EXPort` vers un fichier du disque de l'oscilloscope, `FILESystem:READFile`,
   puis `FILESystem:DELEte`. Une image sans sa fin de fichier est refusée (et la sortie de
   l'appareil vidée) plutôt qu'enregistrée.
+- Capture immédiate (F5, `MainController.capture_now`) : écran tel quel (zoom, curseurs),
+  sans déclenchement. Pendant la surveillance : `WatchWorker.request_snapshot`, faite par
+  `_wait` entre deux interrogations, sans désarmer ; hors surveillance : `WatchWorker(...,
+  snapshot_only=True)` (ni armement ni état modifié), image ajoutée à la séance en cours.
+  `captured(image, date, réglages, origine)`, « origine » dans `index.json`
+  (`declenchement` / `manuelle`) ; le nombre maximal ne compte que les déclenchements.
 - Réglages de l'oscilloscope lus après chaque image (`scope_state` -> `read_state` :
   voies affichées, échelle, position, offset, unité, nom ; base de temps, position,
   retard ; déclenchement), enregistrés dans `index.json` (« oscilloscope » de chaque
@@ -81,6 +87,7 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 
 - `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
 - Délai avant capture suffisant pour que l'écran soit à jour.
+- Capture immédiate pendant que l'oscilloscope est armé (EXPort pendant ACQuire:STATE RUN).
 - Requêtes des réglages (`HORIZONTAL_QUERIES`, `CHANNEL_QUERIES`, `TRIGGER_QUERIES`) et
   formules de `zero_div`, `t_left` / `t_right` : à confronter à l'écran.
 

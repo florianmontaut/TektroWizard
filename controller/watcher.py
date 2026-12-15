@@ -5,6 +5,11 @@ armer -> attendre le déclenchement -> capturer l'écran -> réarmer.
 
 Les événements qui surviennent pendant la capture et le transfert de l'image (de l'ordre
 d'une seconde) sont perdus : l'outil récupère des images, il ne compte pas d'événements.
+
+Capture immédiate (zoom, curseurs, écran modifié sans nouveau déclenchement) :
+    - pendant la surveillance : request_snapshot(), faite entre deux interrogations, sans
+      désarmer l'oscilloscope ;
+    - hors surveillance : WatchWorker(..., snapshot_only=True), une image puis fin.
 """
 from __future__ import annotations
 
@@ -31,24 +36,37 @@ class WatchSettings:
     read_state: bool = True     # réglages de l'oscilloscope lus à chaque capture
 
 
+ORIGIN_TRIGGER = "declenchement"
+ORIGIN_MANUAL = "manuelle"
+
+
 class WatchWorker(QtCore.QThread):
 
     connected = QtCore.pyqtSignal(str)              # identification de l'appareil
     armed = QtCore.pyqtSignal()
-    # image, datetime du déclenchement, réglages de l'oscilloscope (dict, ou None)
-    captured = QtCore.pyqtSignal(bytes, object, object)
+    # image, datetime (du déclenchement), réglages de l'oscilloscope (dict, ou None),
+    # origine (ORIGIN_TRIGGER, ORIGIN_MANUAL)
+    captured = QtCore.pyqtSignal(bytes, object, object, str)
     failed = QtCore.pyqtSignal(str)
     stopped = QtCore.pyqtSignal(int)                # nombre d'images capturées
 
-    def __init__(self, settings: WatchSettings, parent=None, instrument=None):
+    def __init__(self, settings: WatchSettings, parent=None, instrument=None,
+                 snapshot_only: bool = False):
         super().__init__(parent)
         self.settings = settings
+        self.snapshot_only = snapshot_only
         self._instrument = instrument   # tests : instrument fourni (sinon selon la liaison)
         self._cancel = threading.Event()
-        self.count = 0
+        self._snapshot = threading.Event()
+        self.count = 0                  # images envoyées (toutes origines)
+        self.triggered = 0              # images de déclenchement (nombre maximal)
 
     def cancel(self) -> None:
         self._cancel.set()
+
+    def request_snapshot(self) -> None:
+        """Capture immédiate, faite par la boucle dès que possible."""
+        self._snapshot.set()
 
     def run(self):
         self.count = 0
@@ -58,6 +76,9 @@ class WatchWorker(QtCore.QThread):
                                                              self.settings.address)
             with instrument:
                 self.connected.emit(instrument.identify())
+                if self.snapshot_only:
+                    self._capture(instrument, ORIGIN_MANUAL)
+                    return
                 self._check_trigger_mode(instrument)
                 instrument.prepare()
                 try:
@@ -84,6 +105,29 @@ class WatchWorker(QtCore.QThread):
                 "« Forcer le mode NORMAL ».")
         instrument.set_trigger_normal()
 
+    def _capture(self, instrument, origin: str, when=None) -> None:
+        when = when or datetime.datetime.now()
+        data = instrument.screenshot(self.settings.capture)
+        # après l'image : les réglages ne changent pas entre les deux, l'image n'attend pas
+        state = instrument.scope_state() if self.settings.read_state else None
+        self.count += 1
+        self.captured.emit(data, when, state, origin)
+
+    def _wait(self, instrument, condition, timeout: float | None) -> bool:
+        """
+        Attend condition() (au plus timeout s ; None : sans limite). Les captures
+        immédiates demandées entre-temps sont faites au passage.
+        """
+        end = None if timeout is None else time.monotonic() + timeout
+        while True:
+            remaining = None if end is None else max(end - time.monotonic(), 0.0)
+            done = wait_until(lambda: self._snapshot.is_set() or condition(), remaining,
+                              self._cancel.is_set)
+            if not self._snapshot.is_set():
+                return done
+            self._snapshot.clear()
+            self._capture(instrument, ORIGIN_MANUAL)
+
     def _loop(self, instrument) -> None:
         s = self.settings
         cancel = self._cancel.is_set
@@ -91,18 +135,16 @@ class WatchWorker(QtCore.QThread):
             instrument.arm()
             self.armed.emit()
             try:
-                wait_until(instrument.is_triggered, None, cancel)
+                self._wait(instrument, instrument.is_triggered, None)
             except Cancelled:
                 instrument.disarm()
                 raise
             when = datetime.datetime.now()
             started = time.monotonic()
             sleep(s.settle, cancel)               # l'écran finit de se redessiner
-            data = instrument.screenshot(s.capture)
-            # après l'image : les réglages ne changent pas entre les deux, l'image n'attend pas
-            state = instrument.scope_state() if s.read_state else None
-            self.count += 1
-            self.captured.emit(data, when, state)
-            if s.max_count and self.count >= s.max_count:
+            self._capture(instrument, ORIGIN_TRIGGER, when)
+            self.triggered += 1
+            if s.max_count and self.triggered >= s.max_count:
                 break
-            sleep(max(s.min_interval - (time.monotonic() - started), 0.0), cancel)
+            self._wait(instrument, lambda: False,
+                       max(s.min_interval - (time.monotonic() - started), 0.0))

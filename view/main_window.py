@@ -76,6 +76,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                      "Ouvre la liaison et lit l'identification de l'appareil")
         self.actionWatch = action("Démarrer", "play",
                                   "Capture l'écran de l'oscilloscope à chaque déclenchement")
+        self.actionSnapshot = action("Capture immédiate", "import",
+                                     "Capture l'écran de l'oscilloscope tel qu'il est (zoom, "
+                                     "curseurs...), sans attendre de déclenchement (F5)")
         toolbar.addSeparator()
         self.actionOpenFolder = action("Ouvrir le dossier", "open",
                                        "Ouvre le dossier des captures de la séance")
@@ -85,6 +88,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.actionOptions = action("Options...", "settings", "Options de l'application")
         self.actionDark = action("Thème sombre", "moon", "Thème sombre", checkable=True)
         self.actionCopy.setShortcut(QtGui.QKeySequence.StandardKey.Copy)
+        self.actionSnapshot.setShortcut(QtGui.QKeySequence("F5"))
 
     def _build_panels(self):
         self.captureList = QtWidgets.QListView()

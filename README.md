@@ -35,6 +35,12 @@ python tools\essai_liaison.py --adresse 22
    Les événements qui surviennent pendant le transfert d'une image (environ une seconde)
    sont perdus : l'outil récupère des images, il ne compte pas d'événements.
 4. *Arrêter* : l'état d'acquisition de l'oscilloscope (RUN/STOP, mode d'arrêt) est rétabli.
+5. *Capture immédiate* (F5) : l'écran tel qu'il est (zoom, curseurs, mesures ajoutées
+   après coup), sans attendre de déclenchement ; pendant la surveillance comme en dehors.
+   L'image rejoint la séance en cours, marquée « manuelle ».
+
+Avec chaque image, les réglages de l'oscilloscope (échelles, positions, base de temps,
+déclenchement) sont enregistrés dans `index.json` : ils serviront à numériser les courbes.
 
 Réglages de surveillance : délai avant capture (le temps que l'écran se redessine),
 intervalle minimal entre deux images, nombre maximal d'images.
