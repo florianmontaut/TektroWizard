@@ -200,6 +200,7 @@ class MainController(QtCore.QObject):
         self._worker = self._make_worker(watch)
         self._worker.connected.connect(self._on_connected)
         self._worker.armed.connect(self._on_armed)
+        self._worker.waiting.connect(self._on_waiting)
         self._worker.captured.connect(self._on_captured)
         self._worker.failed.connect(self._on_failed)
         self._worker.stopped.connect(self._on_stopped)
@@ -262,6 +263,11 @@ class MainController(QtCore.QObject):
     def _on_armed(self):
         count = len(self.session) if self.session else 0
         self._set_running_state(f"Armé, en attente d'un déclenchement ({count} image(s))")
+
+    def _on_waiting(self):
+        count = len(self.session) if self.session else 0
+        self._set_running_state("Mode Single : réarmez l'oscilloscope (Single) pour la "
+                                f"capture suivante ({count} image(s))")
 
     def _on_captured(self, data: bytes, when, state=None, origin=""):
         if self._closed or self.session is None:

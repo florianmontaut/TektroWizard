@@ -48,6 +48,12 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Détection du déclenchement : acquisition unique (`ACQuire:STOPAfter SEQuence`, puis
   `ACQuire:STATE RUN`), interrogation de `ACQuire:STATE?` toutes les 150 ms (annulable).
   Pas de `*OPC?` bloquant ni de SRQ. Mode NORMAL exigé. État d'acquisition rétabli à l'arrêt.
+- Mode Single réglé sur l'appareil au démarrage (`is_single` : `ACQuire:STOPAfter?` =
+  SEQuence) : `WatchWorker._follow`, aucune écriture (ni arm, ni prepare / restore, mode
+  de déclenchement libre) ; capture quand `ACQuire:STATE?` repasse à 0, puis signal
+  `waiting` et attente du réarmement par l'utilisateur, interrogé toutes les
+  `REARM_PERIOD` (20 ms). Demande de l'utilisateur : l'utilitaire réarmait un oscilloscope
+  réglé en Single. Non validé sur l'appareil.
 - Capture : `EXPort` vers un fichier du disque de l'oscilloscope, `FILESystem:READFile`,
   puis `FILESystem:DELEte`. Une image sans sa fin de fichier est refusée (et la sortie de
   l'appareil vidée) plutôt qu'enregistrée.

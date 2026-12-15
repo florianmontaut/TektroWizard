@@ -10,6 +10,11 @@ déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
 - Oscilloscope : GPIB en « Talk/Listen », adresse 22 (réglable dans l'application).
 - Déclenchement en mode **NORMAL** : en AUTO, chaque balayage automatique donnerait une
   image (l'application refuse de démarrer, sauf si « Forcer le mode NORMAL » est coché).
+- Oscilloscope en mode **Single** au démarrage : l'application ne le réarme pas. Elle
+  capture l'écran quand l'acquisition s'arrête, puis attend que vous appuyiez de nouveau
+  sur Single (barre d'état « réarmez l'oscilloscope »). Le mode AUTO est alors accepté.
+  Une acquisition très courte (moins de 20 ms entre l'appui et la fin) peut passer
+  inaperçue : la capture immédiate (F5) la rattrape.
 
 ## Lancer
 

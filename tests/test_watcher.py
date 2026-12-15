@@ -99,3 +99,30 @@ def test_captures_immediates_hors_nombre_maximal():
     scope = SimulatedScope(seed=0, delay=(0.3, 0.3))
     images, _, _ = run_worker(scope, max_count=1, snapshot_after=0.1)
     assert run_worker.origins == ["manuelle", "declenchement"]
+
+
+def test_mode_single_suivi_sans_rearmement():
+    """Single réglé sur l'oscilloscope : pas d'armement par l'utilitaire ; une image par
+    réarmement fait sur l'appareil, puis attente."""
+    scope = SimulatedScope(seed=0, delay=(0.05, 0.05), single=True, trigger_mode="AUTO")
+    armed = []
+    scope.arm = lambda: armed.append(True)             # l'utilitaire ne doit pas armer
+    pressed = []
+
+    def press():
+        pressed.append(True)
+        SimulatedScope.arm(scope)
+
+    threading.Timer(0.1, press).start()
+    threading.Timer(0.6, press).start()
+    images, errors, stopped = run_worker(scope, cancel_after=1.2)
+    assert errors == [] and armed == []               # mode AUTO accepté, rien d'armé
+    assert len(pressed) == 2 and len(images) == 2 and stopped == [2]
+    assert run_worker.origins == ["declenchement"] * 2
+
+
+def test_mode_single_nombre_maximal():
+    scope = SimulatedScope(seed=0, delay=(0.05, 0.05), single=True)
+    scope.press_single()                               # déjà armé au démarrage
+    images, errors, stopped = run_worker(scope, max_count=1)
+    assert errors == [] and len(images) == 1 and stopped == [1]

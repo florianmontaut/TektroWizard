@@ -475,6 +475,14 @@ class DPO7000:
         """Vrai quand l'acquisition armée par arm() est terminée."""
         return self._query("ACQuire:STATE?").strip() in ("0", "STOP", "OFF")
 
+    def is_running(self) -> bool:
+        """Acquisition en cours (armée, en attente d'un déclenchement)."""
+        return not self.is_triggered()
+
+    def is_single(self) -> bool:
+        """Mode Single réglé sur l'oscilloscope (une acquisition puis arrêt)."""
+        return self._query("ACQuire:STOPAfter?").strip().upper().startswith("SEQ")
+
     def screenshot(self, settings: CaptureSettings) -> bytes:
         """Image de l'écran, au format demandé."""
         settings.validate()
@@ -514,9 +522,11 @@ class SimulatedScope:
     DELAY = (1.0, 4.0)
     WIDTH, HEIGHT = 640, 400
 
-    def __init__(self, seed=None, trigger_mode: str = TRIGGER_NORMAL, delay=None):
+    def __init__(self, seed=None, trigger_mode: str = TRIGGER_NORMAL, delay=None,
+                 single: bool = False):
         self._rng = random.Random(seed)
         self.mode = trigger_mode
+        self.single = single            # mode Single réglé « sur l'appareil »
         self.delay = delay or self.DELAY
         self._fires_at = None
         self.count = 0
@@ -556,6 +566,16 @@ class SimulatedScope:
 
     def is_triggered(self) -> bool:
         return self._fires_at is not None and time.monotonic() >= self._fires_at
+
+    def is_running(self) -> bool:
+        return self._fires_at is not None and time.monotonic() < self._fires_at
+
+    def is_single(self) -> bool:
+        return self.single
+
+    def press_single(self) -> None:
+        """Tests : l'utilisateur appuie sur Single (réarmement depuis la face avant)."""
+        self.arm()
 
     ANSWERS = {"HORizontal:MODe:SCAle?": "1.0E-6", "HORizontal:POSition?": "20.0",
                "HORizontal:DELay:MODe?": "0", "HORizontal:DELay:TIMe?": "0.0",

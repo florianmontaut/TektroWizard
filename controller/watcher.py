@@ -6,6 +6,12 @@ armer -> attendre le déclenchement -> capturer l'écran -> réarmer.
 Les événements qui surviennent pendant la capture et le transfert de l'image (de l'ordre
 d'une seconde) sont perdus : l'outil récupère des images, il ne compte pas d'événements.
 
+Mode Single réglé sur l'oscilloscope au démarrage : l'utilitaire ne l'arme pas lui-même
+(il respecterait mal « une acquisition puis arrêt ») ; il suit l'appareil : capture quand
+l'acquisition s'arrête, puis attend que l'utilisateur réarme (bouton Single), interrogé
+toutes les REARM_PERIOD s. Un réarmement suivi d'une acquisition complète plus courte que
+cela passe inaperçu (capture immédiate, F5, pour le rattraper).
+
 Capture immédiate (zoom, curseurs, écran modifié sans nouveau déclenchement) :
     - pendant la surveillance : request_snapshot(), faite entre deux interrogations, sans
       désarmer l'oscilloscope ;
@@ -36,6 +42,8 @@ class WatchSettings:
     read_state: bool = True     # réglages de l'oscilloscope lus à chaque capture
 
 
+REARM_PERIOD = 0.02          # mode Single : interrogation pendant l'attente du réarmement (s)
+
 ORIGIN_TRIGGER = "declenchement"
 ORIGIN_MANUAL = "manuelle"
 
@@ -44,6 +52,7 @@ class WatchWorker(QtCore.QThread):
 
     connected = QtCore.pyqtSignal(str)              # identification de l'appareil
     armed = QtCore.pyqtSignal()
+    waiting = QtCore.pyqtSignal()                   # mode Single : réarmement attendu
     # image, datetime (du déclenchement), réglages de l'oscilloscope (dict, ou None),
     # origine (ORIGIN_TRIGGER, ORIGIN_MANUAL)
     captured = QtCore.pyqtSignal(bytes, object, object, str)
@@ -79,6 +88,11 @@ class WatchWorker(QtCore.QThread):
                 if self.snapshot_only:
                     self._capture(instrument, ORIGIN_MANUAL)
                     return
+                if instrument.is_single():
+                    # chaque acquisition est décidée par l'utilisateur : pas d'exigence
+                    # sur le mode de déclenchement, état de l'appareil laissé tel quel
+                    self._follow(instrument)
+                    return
                 self._check_trigger_mode(instrument)
                 instrument.prepare()
                 try:
@@ -113,7 +127,8 @@ class WatchWorker(QtCore.QThread):
         self.count += 1
         self.captured.emit(data, when, state, origin)
 
-    def _wait(self, instrument, condition, timeout: float | None) -> bool:
+    def _wait(self, instrument, condition, timeout: float | None,
+              period: float = 0.15) -> bool:
         """
         Attend condition() (au plus timeout s ; None : sans limite). Les captures
         immédiates demandées entre-temps sont faites au passage.
@@ -122,7 +137,7 @@ class WatchWorker(QtCore.QThread):
         while True:
             remaining = None if end is None else max(end - time.monotonic(), 0.0)
             done = wait_until(lambda: self._snapshot.is_set() or condition(), remaining,
-                              self._cancel.is_set)
+                              self._cancel.is_set, period)
             if not self._snapshot.is_set():
                 return done
             self._snapshot.clear()
@@ -143,8 +158,32 @@ class WatchWorker(QtCore.QThread):
             started = time.monotonic()
             sleep(s.settle, cancel)               # l'écran finit de se redessiner
             self._capture(instrument, ORIGIN_TRIGGER, when)
-            self.triggered += 1
-            if s.max_count and self.triggered >= s.max_count:
+            if not self._after_capture(instrument, started):
                 break
-            self._wait(instrument, lambda: False,
-                       max(s.min_interval - (time.monotonic() - started), 0.0))
+
+    def _after_capture(self, instrument, started: float) -> bool:
+        """Compte une image de déclenchement ; faux si le nombre maximal est atteint."""
+        self.triggered += 1
+        s = self.settings
+        if s.max_count and self.triggered >= s.max_count:
+            return False
+        self._wait(instrument, lambda: False,
+                   max(s.min_interval - (time.monotonic() - started), 0.0))
+        return True
+
+    def _follow(self, instrument) -> None:
+        """Mode Single de l'oscilloscope : suit les réarmements faits sur l'appareil."""
+        s = self.settings
+        cancel = self._cancel.is_set
+        while not cancel():
+            if not instrument.is_running():
+                self.waiting.emit()
+                self._wait(instrument, instrument.is_running, None, REARM_PERIOD)
+            self.armed.emit()
+            self._wait(instrument, lambda: not instrument.is_running(), None)
+            when = datetime.datetime.now()
+            started = time.monotonic()
+            sleep(s.settle, cancel)
+            self._capture(instrument, ORIGIN_TRIGGER, when)
+            if not self._after_capture(instrument, started):
+                break
