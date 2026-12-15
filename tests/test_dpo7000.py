@@ -4,7 +4,7 @@ import pytest
 
 from instrument import dpo7000
 from instrument.dpo7000 import (CaptureSettings, DPO7000, InstrumentError, SimulatedScope,
-                                image_complete, image_format_of, parse_block, simulated_png)
+                                image_complete, image_format_of, image_size, parse_block, simulated_png)
 
 PNG = simulated_png(40, 30, 2.0, 0.0)
 
@@ -158,3 +158,8 @@ def test_oscilloscope_simule():
 def test_liaison_inconnue():
     with pytest.raises(InstrumentError):
         dpo7000.open_instrument("USB")
+
+
+def test_dimensions_de_l_image():
+    assert image_size(PNG) == (40, 30)
+    assert image_size(b"rien") is None

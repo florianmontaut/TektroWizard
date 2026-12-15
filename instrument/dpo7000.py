@@ -157,6 +157,17 @@ def image_complete(data: bytes) -> bool:
     return False
 
 
+def image_size(data: bytes) -> tuple[int, int] | None:
+    """(largeur, hauteur) d'une image PNG ou BMP, None sinon."""
+    kind = image_format_of(data)
+    if kind == "PNG" and len(data) >= 24:
+        return struct.unpack(">II", data[16:24])
+    if kind == "BMP" and len(data) >= 26:
+        width, height = struct.unpack("<ii", data[18:26])
+        return width, abs(height)
+    return None
+
+
 def image_format_of(data: bytes) -> str | None:
     """Format reconnu d'après les premiers octets, ou None."""
     if data.startswith(b"\x89PNG"):
