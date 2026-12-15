@@ -49,15 +49,23 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `ACQuire:STATE RUN`), interrogation de `ACQuire:STATE?` toutes les 150 ms (annulable).
   Pas de `*OPC?` bloquant ni de SRQ. Mode NORMAL exigé. État d'acquisition rétabli à l'arrêt.
 - Capture : `EXPort` vers un fichier du disque de l'oscilloscope, `FILESystem:READFile`,
-  puis `FILESystem:DELEte`.
+  puis `FILESystem:DELEte`. Une image sans sa fin de fichier est refusée (et la sortie de
+  l'appareil vidée) plutôt qu'enregistrée.
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
 
+## Validé sur l'appareil (tools/essai_liaison.py, 15/12/2026)
+
+- `*IDN?` : `TEKTRONIX,DPO7054C,C300772,CF:91.1CT FV:10.5.3 Build 1`.
+- `TRIGger:A:MODe?`, `ACQuire:STOPAfter?` (`RUNSTOP`), `ACQuire:STATE?` (`1` / `0`).
+- Acquisition unique : `ACQuire:STATE?` repasse bien à 0 au déclenchement.
+- `FILESystem:READFile` existe et renvoie les **octets bruts** du fichier (pas de bloc
+  `#N`). Lecture en binaire avec le caractère de fin VISA désactivé : sinon la lecture
+  s'arrête au LF de l'en-tête PNG (image de 4 octets au premier essai).
+
 ## Non validé sur l'appareil réel
 
-- `FILESystem:READFile` sur ce firmware et la forme de sa réponse (bloc ou octets bruts).
-  Solution de secours si absente : enregistrement de l'oscilloscope dans un partage réseau.
+- Image complète après la correction de la lecture binaire.
 - Valeurs de `EXPort:VIEW` (FULLSCREEN, FULLNOMENU, GRATICULE) et `EXPort:IMAGe`
-  (NORMAL, INKSAVER) ; dossier `C:/Temp` sur l'oscilloscope.
-- `ACQuire:STATE?` qui repasse à 0 après une acquisition unique ; délai avant capture
-  suffisant pour que l'écran soit à jour.
+  (NORMAL, INKSAVER).
+- Délai avant capture suffisant pour que l'écran soit à jour.

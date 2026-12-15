@@ -145,6 +145,18 @@ def trim_image(data: bytes) -> bytes:
     return data.rstrip(b"\r\n")
 
 
+def image_complete(data: bytes) -> bool:
+    """Vrai si data est une image PNG, JPEG ou BMP entière (fin de fichier présente)."""
+    kind = image_format_of(data)
+    if kind == "PNG":
+        return data.endswith(b"IEND\xaeB`\x82")
+    if kind == "JPEG":
+        return data.endswith(b"\xff\xd9")
+    if kind == "BMP":
+        return len(data) >= 6 and struct.unpack("<I", data[2:6])[0] == len(data)
+    return False
+
+
 def image_format_of(data: bytes) -> str | None:
     """Format reconnu d'après les premiers octets, ou None."""
     if data.startswith(b"\x89PNG"):
@@ -227,10 +239,26 @@ class DPO7000:
             raise InstrumentError(f"Pas de réponse à « {command} » : {error}") from error
 
     def _read_raw(self) -> bytes:
+        """
+        Octets bruts jusqu'à la fin du message (EOI). Le caractère de fin de lecture est
+        désactivé le temps de la lecture : sinon VISA s'arrête au premier octet LF, et
+        l'en-tête d'un PNG en contient un dès son 6e octet (« \\x89PNG\\r\\n »).
+        """
+        previous = self._inst.read_termination
         try:
-            return self._inst.read_raw()      # jusqu'à EOI, sans tenir compte de LF
+            self._inst.read_termination = None
+            return self._inst.read_raw()
         except Exception as error:
             raise InstrumentError(f"Lecture du fichier impossible : {error}") from error
+        finally:
+            self._inst.read_termination = previous
+
+    def _flush(self) -> None:
+        """Vide la sortie de l'appareil après une lecture incomplète (device clear)."""
+        try:
+            self._inst.clear()
+        except Exception:
+            pass
 
     # -- commandes
     def identify(self) -> str:
@@ -287,11 +315,16 @@ class DPO7000:
             self._write(command)
         self._query("*OPC?")                  # attend que le fichier soit écrit
         self._write(f'FILESystem:READFile "{path}"')
-        data = parse_block(self._read_raw())
+        try:
+            data = parse_block(self._read_raw())
+        except InstrumentError:
+            self._flush()
+            raise
+        if not image_complete(data):
+            self._flush()
+            raise InstrumentError(f"Image reçue incomplète ou illisible ({len(data)} "
+                                  f"octets, début : {data[:16]!r}).")
         self._write(f'FILESystem:DELEte "{path}"')
-        if image_format_of(data) is None:
-            raise InstrumentError(f"Fichier reçu illisible ({len(data)} octets, début : "
-                                  f"{data[:16]!r}).")
         return data
 
 

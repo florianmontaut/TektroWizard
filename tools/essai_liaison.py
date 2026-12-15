@@ -7,7 +7,8 @@ envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes
     python tools\\essai_liaison.py                    (adresse 22)
     python tools\\essai_liaison.py --adresse 22 --sortie essai.png
 
-Étapes : identification, mode de déclenchement, capture d'écran (EXPort + READFile),
+Étapes : identification, mode de déclenchement, une capture d'écran par contenu
+(EXPort + READFile),
 puis une acquisition unique : armer et attendre un déclenchement (Ctrl+C pour passer).
 """
 import argparse
@@ -18,7 +19,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from instrument.dpo7000 import (DEFAULT_REMOTE_FILE, DPO7000, CaptureSettings,  # noqa: E402
-                                InstrumentError, image_format_of)
+                                VIEWS, InstrumentError, image_format_of)
 
 
 def step(title, action):
@@ -59,14 +60,16 @@ def main(argv=None) -> int:
         step("État d'acquisition (ACQuire:STOPAfter?, ACQuire:STATE?)",
              lambda: (scope._query("ACQuire:STOPAfter?"), scope._query("ACQuire:STATE?")))
 
-        settings = CaptureSettings(remote_file=args.fichier_distant)
-        data = step(f"Capture d'écran PNG via {settings.remote_path}",
-                    lambda: scope.screenshot(settings))
-        if data:
-            path = pathlib.Path(args.sortie + settings.extension)
-            path.write_bytes(data)
-            print(f"    {len(data)} octets, format {image_format_of(data)}, "
-                  f"enregistré dans {path.resolve()}")
+        # une image par contenu proposé (valide les valeurs de EXPort:VIEW)
+        for number, view in enumerate(VIEWS, start=1):
+            settings = CaptureSettings(view=view, remote_file=args.fichier_distant)
+            data = step(f"Capture d'écran PNG « {view} » via {settings.remote_path}",
+                        lambda: scope.screenshot(settings))
+            if data:
+                path = pathlib.Path(f"{args.sortie}_{number}{settings.extension}")
+                path.write_bytes(data)
+                print(f"    {len(data)} octets, format {image_format_of(data)}, "
+                      f"enregistré dans {path.resolve()}")
         step("Erreurs signalées par l'oscilloscope (ALLEv?)",
              lambda: scope._query("ALLEv?"))
 

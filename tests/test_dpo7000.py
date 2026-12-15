@@ -4,7 +4,7 @@ import pytest
 
 from instrument import dpo7000
 from instrument.dpo7000 import (CaptureSettings, DPO7000, InstrumentError, SimulatedScope,
-                                image_format_of, parse_block, simulated_png)
+                                image_complete, image_format_of, parse_block, simulated_png)
 
 PNG = simulated_png(40, 30, 2.0, 0.0)
 
@@ -14,6 +14,8 @@ class FakeResource:
 
     def __init__(self, answers=None, raw=b""):
         self.sent = []
+        self.read_termination = "\n"
+        self.cleared = 0
         self.answers = {"*IDN?": "TEKTRONIX,DPO7054C,B0,CF:91.1CT FV:10.5.3 Build 1",
                         "TRIGGER:A:MODE?": "NORMAL", "ACQUIRE:STATE?": "0",
                         "ACQUIRE:STOPAFTER?": "RUNSTOP", "*OPC?": "1", **(answers or {})}
@@ -27,7 +29,15 @@ class FakeResource:
         return self.answers[command.upper()] + "\n"
 
     def read_raw(self):
+        # comme VISA : avec un caractère de fin actif, la lecture s'arrête au premier LF
+        if self.read_termination:
+            end = self.raw.find(self.read_termination.encode())
+            if end >= 0:
+                return self.raw[:end + 1]
         return self.raw
+
+    def clear(self):
+        self.cleared += 1
 
 
 def scope_with(resource):
@@ -98,9 +108,24 @@ def test_capture_d_ecran_commandes_envoyees():
 
 
 def test_capture_illisible():
-    scope = scope_with(FakeResource(raw=b"erreur\n"))
+    resource = FakeResource(raw=b"erreur\n")
     with pytest.raises(InstrumentError):
-        scope.screenshot(CaptureSettings())
+        scope_with(resource).screenshot(CaptureSettings())
+    assert resource.cleared == 1
+
+
+def test_capture_en_octets_bruts_avec_lf_dans_l_image():
+    # réponse observée sur le DPO7054C (FV 10.5.3) : octets bruts, sans en-tête de bloc ;
+    # l'en-tête PNG contient un LF : la lecture ne doit pas s'y arrêter
+    resource = FakeResource(raw=PNG + b"\n")
+    assert scope_with(resource).screenshot(CaptureSettings()) == PNG
+    assert resource.read_termination == "\n"           # rétabli après la lecture
+
+
+def test_image_tronquee_refusee():
+    assert image_complete(PNG)
+    assert not image_complete(PNG[:4])
+    assert not image_complete(PNG[:-20])
 
 
 def test_armement_et_restauration():
