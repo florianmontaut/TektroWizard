@@ -28,13 +28,15 @@ class WatchSettings:
     min_interval: float = 0.0   # pause minimale entre deux captures (s)
     max_count: int = 0          # nombre d'images avant arrêt (0 : sans limite)
     force_normal: bool = False  # passe le déclenchement en NORMAL s'il est en AUTO
+    read_state: bool = True     # réglages de l'oscilloscope lus à chaque capture
 
 
 class WatchWorker(QtCore.QThread):
 
     connected = QtCore.pyqtSignal(str)              # identification de l'appareil
     armed = QtCore.pyqtSignal()
-    captured = QtCore.pyqtSignal(bytes, object)     # image, datetime du déclenchement
+    # image, datetime du déclenchement, réglages de l'oscilloscope (dict, ou None)
+    captured = QtCore.pyqtSignal(bytes, object, object)
     failed = QtCore.pyqtSignal(str)
     stopped = QtCore.pyqtSignal(int)                # nombre d'images capturées
 
@@ -97,8 +99,10 @@ class WatchWorker(QtCore.QThread):
             started = time.monotonic()
             sleep(s.settle, cancel)               # l'écran finit de se redessiner
             data = instrument.screenshot(s.capture)
+            # après l'image : les réglages ne changent pas entre les deux, l'image n'attend pas
+            state = instrument.scope_state() if s.read_state else None
             self.count += 1
-            self.captured.emit(data, when)
+            self.captured.emit(data, when, state)
             if s.max_count and self.count >= s.max_count:
                 break
             sleep(max(s.min_interval - (time.monotonic() - started), 0.0), cancel)

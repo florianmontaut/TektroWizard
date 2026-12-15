@@ -16,7 +16,9 @@ def run_worker(scope, cancel_after=None, **options):
                                        capture=CaptureSettings(), **options),
                          instrument=scope)
     images, errors, stopped = [], [], []
-    worker.captured.connect(lambda data, when: images.append((data, when)))
+    states = run_worker.states = []
+    worker.captured.connect(lambda data, when, state: images.append((data, when)))
+    worker.captured.connect(lambda data, when, state: states.append(state))
     worker.failed.connect(errors.append)
     worker.stopped.connect(stopped.append)
     if cancel_after is not None:
@@ -62,3 +64,11 @@ def test_intervalle_minimal():
     images, _, _ = run_worker(scope, max_count=3, min_interval=0.2)
     times = [when for _, when in images]
     assert all((b - a).total_seconds() >= 0.19 for a, b in zip(times, times[1:]))
+
+
+def test_reglages_lus_a_chaque_capture():
+    run_worker(SimulatedScope(seed=0, delay=FAST), max_count=2)
+    assert len(run_worker.states) == 2
+    assert run_worker.states[0]["channels"]["CH1"]["displayed"] is True
+    run_worker(SimulatedScope(seed=0, delay=FAST), max_count=1, read_state=False)
+    assert run_worker.states == [None]

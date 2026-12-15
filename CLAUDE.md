@@ -51,6 +51,13 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Capture : `EXPort` vers un fichier du disque de l'oscilloscope, `FILESystem:READFile`,
   puis `FILESystem:DELEte`. Une image sans sa fin de fichier est refusée (et la sortie de
   l'appareil vidée) plutôt qu'enregistrée.
+- Réglages de l'oscilloscope lus après chaque image (`scope_state` -> `read_state` :
+  voies affichées, échelle, position, offset, unité, nom ; base de temps, position,
+  retard ; déclenchement), enregistrés dans `index.json` (« oscilloscope » de chaque
+  capture). Valeurs brutes + déduites : `zero_div` (zéro de la voie en divisions
+  au-dessus du centre), `t_left` / `t_right` (temps aux bords de la grille). Requête sans
+  réponse : délai court (2 s), écartée pour la suite de la séance (`unsupported`),
+  liaison resynchronisée. Sert à numériser les courbes sans lire les textes de l'écran.
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
 
@@ -74,3 +81,12 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 
 - `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
 - Délai avant capture suffisant pour que l'écran soit à jour.
+- Requêtes des réglages (`HORIZONTAL_QUERIES`, `CHANNEL_QUERIES`, `TRIGGER_QUERIES`) et
+  formules de `zero_div`, `t_left` / `t_right` : à confronter à l'écran.
+
+## Suite prévue
+
+Numérisation des courbes dans **ParamDigitizer** (dépôt WABdigitizer, branche
+`tektronix`, `model/scope.py` écrit pour les MSO / MDO) : un lecteur DPO7000 calibré par
+les réglages de `index.json`, puis import d'une séance TektroWizard. TektroWizard reste
+l'outil d'acquisition (léger) au moins jusque-là.

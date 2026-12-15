@@ -79,6 +79,8 @@ def test_surveillance_capture_et_enregistre(tmp_path):
     index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
     assert "DPO7054C" in index["appareil"]
     assert len(index["captures"]) == count
+    # réglages de l'oscilloscope enregistrés avec chaque image
+    assert index["captures"][0]["oscilloscope"]["channels"]["CH1"]["scale"] == 1.0
     # la dernière capture est sélectionnée et affichée
     assert ctrl.view.captureList.currentIndex().row() == count - 1
     assert ctrl.view.image.has_image()

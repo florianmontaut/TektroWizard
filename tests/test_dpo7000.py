@@ -15,6 +15,7 @@ class FakeResource:
     def __init__(self, answers=None, raw=b""):
         self.sent = []
         self.read_termination = "\n"
+        self.timeout = 20000
         self.cleared = 0
         self.answers = {"*IDN?": "TEKTRONIX,DPO7054C,B0,CF:91.1CT FV:10.5.3 Build 1",
                         "TRIGGER:A:MODE?": "NORMAL", "ACQUIRE:STATE?": "0",
@@ -26,6 +27,8 @@ class FakeResource:
 
     def query(self, command):
         self.sent.append(command)
+        if command.upper() not in self.answers:
+            raise TimeoutError("VI_ERROR_TMO")        # requête inconnue : pas de réponse
         return self.answers[command.upper()] + "\n"
 
     def read_raw(self):
@@ -164,3 +167,49 @@ def test_liaison_inconnue():
 def test_dimensions_de_l_image():
     assert image_size(PNG) == (40, 30)
     assert image_size(b"rien") is None
+
+
+STATE = {"HORIZONTAL:MODE:SCALE?": "2.0E-6", "HORIZONTAL:POSITION?": "50.0",
+         "HORIZONTAL:DELAY:MODE?": "0", "HORIZONTAL:DELAY:TIME?": "0.0E+0",
+         "HORIZONTAL:MODE:RECORDLENGTH?": "10000",
+         "SELECT:CH1?": "1", "CH1:SCALE?": "5.0E-1", "CH1:POSITION?": "-2.0",
+         "CH1:OFFSET?": "1.0", "CH1:YUNITS?": '"V"', "CH1:LABEL:NAME?": '"Vds"',
+         "SELECT:CH2?": "0", "TRIGGER:A:TYPE?": "EDGE", "TRIGGER:A:EDGE:SOURCE?": "CH1",
+         "TRIGGER:A:EDGE:SLOPE?": "RISE"}
+
+
+def test_reglages_lus():
+    resource = FakeResource(STATE)
+    scope = scope_with(resource)
+    state = scope.scope_state()
+    h = state["horizontal"]
+    assert h["scale"] == 2e-6 and h["record_length"] == 10000
+    assert h["t_left"] == pytest.approx(-10e-6) and h["t_right"] == pytest.approx(10e-6)
+    ch1 = state["channels"]["CH1"]
+    assert ch1["displayed"] is True and ch1["unit"] == "V" and ch1["label"] == "Vds"
+    assert ch1["zero_div"] == pytest.approx(-2.0 - 1.0 / 0.5)
+    assert state["channels"]["CH2"]["displayed"] is False
+    assert state["trigger"]["source"] == "CH1" and state["trigger"]["mode"] == "NORMAL"
+    # requêtes sans réponse (voies 2 à 4) : écartées, liaison remise en état, délai rétabli
+    assert "CH2:SCAle?" in scope.unsupported
+    assert state["channels"]["CH3"]["scale"] is None
+    assert resource.cleared >= 1 and resource.timeout == 20000
+    sent = len(resource.sent)
+    scope.scope_state()
+    assert "CH2:SCAle?" not in resource.sent[sent:]          # plus redemandée
+
+
+def test_reglages_avec_en_tete_et_retard():
+    answers = dict(STATE, **{"HORIZONTAL:MODE:SCALE?": ":HORIZONTAL:MODE:SCALE 1.0E-3",
+                             "HORIZONTAL:POSITION?": "0.0", "HORIZONTAL:DELAY:MODE?": "ON",
+                             "HORIZONTAL:DELAY:TIME?": "5.0E-3"})
+    h = dpo7000.read_state(lambda c: answers.get(c.upper()))["horizontal"]
+    assert h["scale"] == 1e-3
+    assert h["t_left"] == pytest.approx(5e-3) and h["t_right"] == pytest.approx(15e-3)
+
+
+def test_reglages_simules():
+    state = SimulatedScope().scope_state()
+    assert state["channels"]["CH1"]["displayed"] is True
+    assert state["channels"]["CH1"]["zero_div"] == 0.0
+    assert state["horizontal"]["t_left"] == pytest.approx(-2e-6)

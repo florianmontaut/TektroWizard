@@ -92,6 +92,9 @@ class MainController(QtCore.QObject):
                      tip="Durée minimale entre deux captures"),
                 dict(name="Nombre maximal", type="int", value=0, limits=(0, 100000),
                      tip="Arrêt après ce nombre d'images (0 : sans limite)"),
+                dict(name="Lire les réglages", type="bool", value=True,
+                     tip="Échelles, positions et base de temps enregistrés avec chaque "
+                         "image (index.json), pour la numérisation des courbes"),
                 dict(name="Déclenchement", type="str", value="", readonly=True),
                 dict(name="Images de la séance", type="int", value=0, readonly=True),
             ]),
@@ -137,6 +140,7 @@ class MainController(QtCore.QObject):
                              settle=watch["Délai avant capture"],
                              min_interval=watch["Intervalle minimal"],
                              max_count=watch["Nombre maximal"],
+                             read_state=watch["Lire les réglages"],
                              force_normal=watch["Forcer le mode NORMAL"])
 
     # ------------------------------------------------------------ liaison
@@ -216,7 +220,7 @@ class MainController(QtCore.QObject):
         count = len(self.session) if self.session else 0
         self._set_running_state(f"Armé, en attente d'un déclenchement ({count} image(s))")
 
-    def _on_captured(self, data: bytes, when):
+    def _on_captured(self, data: bytes, when, state=None):
         if self._closed or self.session is None:
             return
         # extension d'après le contenu reçu (la simulation renvoie toujours du PNG)
@@ -224,7 +228,8 @@ class MainController(QtCore.QObject):
                         or self.session.capture_settings.get("image_format", "PNG"))
         extension = dpo7000.EXTENSIONS[image_format]
         try:
-            path = self.session.add(data, extension, when)
+            meta = {"oscilloscope": state} if state is not None else {}
+            path = self.session.add(data, extension, when, **meta)
         except SessionError as error:
             self.stop_watch()
             self._error(f"La capture n'a pas pu être enregistrée.\n{error}")

@@ -8,10 +8,12 @@ envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes
     python tools\\essai_liaison.py --adresse 22 --sortie essai.png
 
 Étapes : identification, mode de déclenchement, une capture d'écran par contenu
-(EXPort:VIEW relu à l'appareil, dimensions de l'image),
+(EXPort:VIEW relu à l'appareil, dimensions de l'image), réglages des voies et de la base
+de temps (enregistrés avec chaque image par l'application),
 puis une acquisition unique : armer et attendre un déclenchement (Ctrl+C pour passer).
 """
 import argparse
+import json
 import pathlib
 import sys
 import time
@@ -61,6 +63,26 @@ def capture_views(scope, args) -> None:
             print(f"    {describe(data)} -> {path.resolve()}")
 
 
+def show_state(scope) -> None:
+    """Réglages lus pour la numérisation (index.json de l'application), requête par requête."""
+    print("\n=== Réglages de l'oscilloscope (enregistrés avec chaque image)")
+    start = time.monotonic()
+    try:
+        state = scope.scope_state()
+    except InstrumentError as error:
+        print(f"    ÉCHEC : {error}")
+        return
+    print(f"    lus en {time.monotonic() - start:.2f} s")
+    print("    horizontal : " + json.dumps(state["horizontal"], ensure_ascii=False))
+    for name, values in state["channels"].items():
+        print(f"    {name} : " + json.dumps(values, ensure_ascii=False))
+    print("    déclenchement : " + json.dumps(state["trigger"], ensure_ascii=False))
+    if scope.unsupported:
+        print("    requêtes sans réponse (écartées) : " + ", ".join(sorted(scope.unsupported)))
+    else:
+        print("    toutes les requêtes ont répondu")
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -85,6 +107,7 @@ def main(argv=None) -> int:
              lambda: (scope._query("ACQuire:STOPAfter?"), scope._query("ACQuire:STATE?")))
 
         capture_views(scope, args)
+        show_state(scope)
         step("Erreurs signalées par l'oscilloscope (ALLEv?)",
              lambda: scope._query("ALLEv?"))
 

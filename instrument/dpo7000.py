@@ -184,11 +184,96 @@ def image_format_of(data: bytes) -> str | None:
     return None
 
 
+# --------------------------------------------------------------------------- réglages
+CHANNELS = ("CH1", "CH2", "CH3", "CH4")
+GRATICULE_DIVISIONS = 10            # divisions horizontales de la grille
+
+# réglage -> requête ; {ch} remplacé par CH1..CH4. À VALIDER sur l'appareil
+# (tools/essai_liaison.py) : une requête inconnue de l'oscilloscope est écartée.
+HORIZONTAL_QUERIES = {
+    "scale": "HORizontal:MODe:SCAle?",              # s / division
+    "position": "HORizontal:POSition?",             # % de l'écran avant le déclenchement
+    "delay_mode": "HORizontal:DELay:MODe?",
+    "delay_time": "HORizontal:DELay:TIMe?",         # s
+    "record_length": "HORizontal:MODe:RECOrdlength?",
+}
+CHANNEL_QUERIES = {
+    "displayed": "SELect:{ch}?",
+    "scale": "{ch}:SCAle?",                         # unités / division
+    "position": "{ch}:POSition?",                   # divisions au-dessus du centre
+    "offset": "{ch}:OFFSet?",                       # unités
+    "unit": "{ch}:YUNits?",
+    "label": "{ch}:LABel:NAMe?",
+}
+TRIGGER_QUERIES = {
+    "mode": "TRIGger:A:MODe?",
+    "type": "TRIGger:A:TYPe?",
+    "source": "TRIGger:A:EDGE:SOUrce?",
+    "slope": "TRIGger:A:EDGE:SLOpe?",
+}
+_TEXT_FIELDS = {"delay_mode", "unit", "label", "mode", "type", "source", "slope"}
+
+
+def _answer(text: str):
+    """Réponse de l'oscilloscope : en-tête éventuel retiré, nombre, booléen ou texte."""
+    text = text.strip()
+    if text.startswith(":") and " " in text:        # HEADer ON : « :CH1:SCALE 2.0E-1 »
+        text = text.split(" ", 1)[1].strip()
+    return text.strip('"')
+
+
+def _number(text):
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def read_state(query) -> dict:
+    """
+    Réglages utiles à la numérisation d'une capture, lus par query(requête) -> texte, ou
+    None si l'oscilloscope ne connaît pas la requête. Valeurs brutes, puis valeurs
+    déduites (à valider sur l'appareil) :
+        - voie : « zero_div », ordonnée du zéro en divisions au-dessus du centre de la
+          grille (position - offset / échelle) ;
+        - horizontal : « t_left » / « t_right », temps aux bords de la grille, le
+          déclenchement étant à « position » % de la largeur (plus le retard s'il est actif).
+    """
+    def read(command, field):
+        text = query(command)
+        if text is None:
+            return None
+        value = _answer(text)
+        return value if field in _TEXT_FIELDS else _number(value)
+
+    horizontal = {k: read(q, k) for k, q in HORIZONTAL_QUERIES.items()}
+    channels = {}
+    for ch in CHANNELS:
+        values = {k: read(q.format(ch=ch), k) for k, q in CHANNEL_QUERIES.items()}
+        displayed = values.pop("displayed")
+        values["displayed"] = None if displayed is None else bool(displayed)
+        scale, position, offset = values["scale"], values["position"], values["offset"]
+        if scale and position is not None:
+            values["zero_div"] = position - (offset or 0.0) / scale
+        channels[ch] = values
+    trigger = {k: read(q, k) for k, q in TRIGGER_QUERIES.items()}
+
+    scale, position = horizontal["scale"], horizontal["position"]
+    if scale and position is not None:
+        width = GRATICULE_DIVISIONS * scale
+        delay = (horizontal["delay_time"] or 0.0) if str(
+            horizontal["delay_mode"]).upper() in ("1", "ON") else 0.0
+        horizontal["t_left"] = delay - position / 100.0 * width
+        horizontal["t_right"] = horizontal["t_left"] + width
+    return {"horizontal": horizontal, "channels": channels, "trigger": trigger}
+
+
 # --------------------------------------------------------------------------- appareil réel
 class DPO7000:
     """DPO7054C via VISA (Keysight IO Libraries, interface 82357B)."""
 
     TIMEOUT_MS = 20000          # le transfert d'une image prend de l'ordre d'une seconde
+    STATE_TIMEOUT_MS = 2000     # réglages : une requête inconnue reste sans réponse
     CHUNK_SIZE = 1024 * 1024
 
     def __init__(self, address: int = DEFAULT_ADDRESS, board: int = 0):
@@ -196,6 +281,7 @@ class DPO7000:
         self._rm = None
         self._inst = None
         self._saved_state = None
+        self.unsupported: set[str] = set()      # requêtes restées sans réponse
 
     # -- liaison
     def open(self) -> None:
@@ -276,9 +362,35 @@ class DPO7000:
         except Exception:
             pass
 
+    def _optional_query(self, command: str) -> str | None:
+        """
+        Réponse, ou None si l'oscilloscope ne répond pas (requête inconnue de ce firmware) :
+        la requête n'est plus envoyée ensuite, la liaison est resynchronisée.
+        """
+        if command in self.unsupported:
+            return None
+        previous = self._inst.timeout
+        try:
+            self._inst.timeout = self.STATE_TIMEOUT_MS
+            return self._inst.query(command).strip()
+        except Exception:
+            self.unsupported.add(command)
+            self._flush()
+            try:
+                self._inst.write("*CLS")
+            except Exception:
+                pass
+            return None
+        finally:
+            self._inst.timeout = previous
+
     # -- commandes
     def identify(self) -> str:
         return self._query("*IDN?")
+
+    def scope_state(self) -> dict:
+        """Réglages des voies, de la base de temps et du déclenchement (voir read_state)."""
+        return read_state(self._optional_query)
 
     def trigger_mode(self) -> str:
         """AUTO ou NORMAL."""
@@ -395,6 +507,19 @@ class SimulatedScope:
 
     def is_triggered(self) -> bool:
         return self._fires_at is not None and time.monotonic() >= self._fires_at
+
+    ANSWERS = {"HORizontal:MODe:SCAle?": "1.0E-6", "HORizontal:POSition?": "20.0",
+               "HORizontal:DELay:MODe?": "0", "HORizontal:DELay:TIMe?": "0.0",
+               "HORizontal:MODe:RECOrdlength?": "5000", "SELect:CH1?": "1",
+               "CH1:SCAle?": "1.0", "CH1:POSition?": "0.0", "CH1:OFFSet?": "0.0",
+               "CH1:YUNits?": '"V"', "CH1:LABel:NAMe?": '""', "TRIGger:A:TYPe?": "EDGE",
+               "TRIGger:A:EDGE:SOUrce?": "CH1", "TRIGger:A:EDGE:SLOpe?": "RISE"}
+
+    def scope_state(self) -> dict:
+        answers = dict(self.ANSWERS, **{"TRIGger:A:MODe?": self.mode})
+        for ch in CHANNELS[1:]:
+            answers[f"SELect:{ch}?"] = "0"
+        return read_state(answers.get)
 
     def screenshot(self, settings: CaptureSettings) -> bytes:
         settings.validate()
