@@ -109,7 +109,7 @@ def test_mode_auto_signale(tmp_path):
     from controller.watcher import WatchWorker
     from instrument.dpo7000 import SimulatedScope
     ctrl = make_controller(tmp_path)
-    ctrl._make_worker = lambda watch, snapshot_only=False: WatchWorker(
+    ctrl._make_worker = lambda watch, **options: WatchWorker(
         watch, ctrl, instrument=SimulatedScope(delay=(0.0, 0.01), trigger_mode="AUTO"))
     ctrl.start_watch()
     wait_for(lambda: not ctrl.watching)
@@ -148,7 +148,7 @@ def test_capture_immediate_pendant_la_surveillance(tmp_path):
     from controller.watcher import WatchWorker
     from instrument.dpo7000 import SimulatedScope
     ctrl = make_controller(tmp_path)
-    ctrl._make_worker = lambda watch, snapshot_only=False: WatchWorker(
+    ctrl._make_worker = lambda watch, **options: WatchWorker(
         watch, ctrl, instrument=SimulatedScope(delay=(3600.0, 3600.0)))
     ctrl.start_watch()
     wait_for(lambda: ctrl.view.stateLabel.text().startswith("Armé"))
@@ -178,3 +178,46 @@ def test_adresse_selon_la_liaison(tmp_path):
         assert not link.child("Adresse IP").opts["visible"]
     finally:
         dispose(ctrl)
+
+
+def test_apercu_en_direct(tmp_path):
+    ctrl = make_controller(tmp_path)
+    shown = []
+    ctrl.view.image.set_image = lambda pixmap: shown.append(pixmap)
+    ctrl.view.actionPreview.setChecked(True)
+    assert ctrl._preview is not None and ctrl.busy
+    assert not ctrl.params.child("Liaison").opts["enabled"]
+    wait_for(lambda: len(shown) >= 2)
+    assert ctrl.session is None                         # rien d'enregistré
+    ctrl.capture_now()                                  # par la liaison de l'aperçu
+    wait_for(lambda: ctrl.capture_model.rowCount() == 1)
+    assert ctrl._snapshot is None
+    # surveillance : l'aperçu passe à son fil, puis revient au sien à l'arrêt
+    ctrl.start_watch()
+    assert ctrl._preview is None and ctrl.watching
+    count = len(shown)
+    wait_for(lambda: len(shown) > count + 1)
+    ctrl.stop_watch()
+    wait_for(lambda: not ctrl.watching and ctrl._preview is not None)
+    ctrl.view.actionPreview.setChecked(False)
+    assert ctrl._preview is None and not ctrl.busy
+    assert ctrl.errors == []
+    dispose(ctrl)
+
+
+def test_apercu_sur_erreur_relache_le_bouton(tmp_path):
+    from controller.watcher import WatchWorker
+    from instrument.dpo7000 import InstrumentError, SimulatedScope
+    ctrl = make_controller(tmp_path)
+    scope = SimulatedScope()
+
+    def broken(_settings):
+        raise InstrumentError("liaison perdue")
+    scope.screenshot = broken
+    ctrl._make_worker = lambda watch, **options: WatchWorker(
+        watch, ctrl, instrument=scope, **options)
+    ctrl.view.actionPreview.setChecked(True)
+    wait_for(lambda: ctrl._preview is None)
+    assert not ctrl.view.actionPreview.isChecked()
+    assert ctrl.errors == ["liaison perdue"]
+    dispose(ctrl)

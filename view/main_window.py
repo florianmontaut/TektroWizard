@@ -3,12 +3,15 @@
 Fenêtre principale : vignettes des captures à gauche, image sélectionnée au centre,
 paramètres de liaison et de capture à droite.
 """
+import pathlib
+
 import pyqtgraph.parametertree as ptree
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from qtsocle import theme
 
 THUMBNAIL = QtCore.QSize(160, 100)
+ICONS = pathlib.Path(__file__).resolve().parent.parent / "ressources" / "icons"
 
 
 class ImageView(QtWidgets.QLabel):
@@ -60,6 +63,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_panels()
 
     def _build_actions(self):
+        theme.add_icon_dir(ICONS)              # icônes propres (eye), sans main.py aussi
         toolbar = self.addToolBar("Outils")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -79,6 +83,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.actionSnapshot = action("Capture immédiate", "import",
                                      "Capture l'écran de l'oscilloscope tel qu'il est (zoom, "
                                      "curseurs...), sans attendre de déclenchement (F5)")
+        self.actionPreview = action("Aperçu en direct", "eye",
+                                    "Affiche l'écran de l'oscilloscope en continu, sans "
+                                    "l'enregistrer (F6) ; quelques images par seconde",
+                                    checkable=True)
         toolbar.addSeparator()
         self.actionOpenFolder = action("Ouvrir le dossier", "open",
                                        "Ouvre le dossier des captures de la séance")
@@ -89,6 +97,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.actionDark = action("Thème sombre", "moon", "Thème sombre", checkable=True)
         self.actionCopy.setShortcut(QtGui.QKeySequence.StandardKey.Copy)
         self.actionSnapshot.setShortcut(QtGui.QKeySequence("F5"))
+        self.actionPreview.setShortcut(QtGui.QKeySequence("F6"))
 
     def _build_panels(self):
         self.captureList = QtWidgets.QListView()

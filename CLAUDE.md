@@ -78,6 +78,17 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   liaison resynchronisée. Sert à numériser les courbes sans lire les textes de l'écran.
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
+- Aperçu en direct (F6, `actionPreview` à bascule, `MainController.set_preview`) : écran
+  exporté toutes les « Période de l'aperçu » s, signal `previewed`, affiché sans être
+  enregistré. Pendant la surveillance : `WatchWorker.set_preview(période)`, fait par
+  `_wait` (déclenchement contrôlé avant l'aperçu : une période 0 ne le masque pas) ; hors
+  surveillance : `WatchWorker(..., preview_only=True)` (`_preview` du contrôleur), arrêté
+  et attendu au démarrage de la surveillance (une seule liaison), relancé à son arrêt ;
+  F5 passe par sa liaison. Arrêt sur erreur : bouton relâché. ~2 à 3 images/s attendues.
+  **Branche mise de côté (16/12/2026)** : l'utilisateur ne retient pas cette version :
+  pendant la surveillance, un export d'aperçu en cours retarde la capture du
+  déclenchement (et allonge le temps mort avant réarmement) : risque de perdre des
+  événements. Non fusionnée dans la branche principale.
 
 ## Validé sur l'appareil (tools/essai_liaison.py, 15/12/2026)
 
@@ -111,6 +122,7 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - `EXPort:IMAGe` (NORMAL, INKSAVER) ; formats JPEG et BMP.
 - Délai avant capture suffisant pour que l'écran soit à jour.
 - Capture immédiate pendant que l'oscilloscope est armé (EXPort pendant ACQuire:STATE RUN).
+- Aperçu en direct (débit réel, charge de l'oscilloscope, export pendant l'acquisition).
 - Essai du 15/12/2026 après-midi : `CH<x>:PRObe:UNIts?` répond (« V », « A ») ;
   `ZOOm:ZOOM1:STATE?` répond ; `ZOOm:ZOOM1:HORizontal:SCAle?` / `:POSition?` sans réponse
   (retirées) ; `ZOOm:ZOOM1:CH<x>:VERTical:SCAle?` (facteur, 1.0) / `:POSition?` répondent.

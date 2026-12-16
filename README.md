@@ -47,12 +47,20 @@ python tools\essai_liaison.py --adresse 22
 5. *Capture immédiate* (F5) : l'écran tel qu'il est (zoom, curseurs, mesures ajoutées
    après coup), sans attendre de déclenchement ; pendant la surveillance comme en dehors.
    L'image rejoint la séance en cours, marquée « manuelle ».
+6. *Aperçu en direct* (F6, bouton à bascule) : l'écran de l'oscilloscope affiché en
+   continu, sans rien enregistrer, pendant la surveillance comme en dehors (la barre
+   d'état donne le nombre d'images par seconde). Chaque image est exportée par
+   l'oscilloscope : quelques images par seconde au mieux (environ 0,3 s par image en
+   GPIB), réglable par « Période de l'aperçu » (0 : aussi vite que possible). Pendant la
+   surveillance, l'aperçu s'intercale entre les interrogations, sans désarmer ; une
+   image d'aperçu en cours retarde d'autant la capture d'un déclenchement. Pour une
+   vraie vidéo, le bureau à distance de Windows sur l'oscilloscope reste le bon outil.
 
 Avec chaque image, les réglages de l'oscilloscope (échelles, positions, base de temps,
 déclenchement) sont enregistrés dans `index.json` : ils serviront à numériser les courbes.
 
 Réglages de surveillance : délai avant capture (le temps que l'écran se redessine),
-intervalle minimal entre deux images, nombre maximal d'images.
+intervalle minimal entre deux images, nombre maximal d'images, période de l'aperçu.
 
 ## Où sont les captures
 

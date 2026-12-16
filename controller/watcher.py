@@ -16,6 +16,11 @@ Capture immédiate (zoom, curseurs, écran modifié sans nouveau déclenchement)
     - pendant la surveillance : request_snapshot(), faite entre deux interrogations, sans
       désarmer l'oscilloscope ;
     - hors surveillance : WatchWorker(..., snapshot_only=True), une image puis fin.
+
+Aperçu en direct (set_preview(période)) : écran exporté toutes les « période » s (0 : aussi
+vite que possible, ~0,3 s par image en GPIB), signal previewed, rien d'enregistré. Fait
+par _wait, comme la capture immédiate : pendant la surveillance sans désarmer ; hors
+surveillance, WatchWorker(..., preview_only=True) tourne jusqu'à l'annulation.
 """
 from __future__ import annotations
 
@@ -43,6 +48,7 @@ class WatchSettings:
     host: str = DEFAULT_HOST    # adresse IP (liaison LAN)
 
 
+PREVIEW_PERIOD = 0.05        # aperçu seul : contrôle de l'échéance et de F5 (s)
 REARM_PERIOD = 0.02          # mode Single : interrogation pendant l'attente du réarmement (s)
 
 ORIGIN_TRIGGER = "declenchement"
@@ -59,12 +65,20 @@ class WatchWorker(QtCore.QThread):
     captured = QtCore.pyqtSignal(bytes, object, object, str)
     failed = QtCore.pyqtSignal(str)
     stopped = QtCore.pyqtSignal(int)                # nombre d'images capturées
+    previewed = QtCore.pyqtSignal(bytes)            # image de l'aperçu (non enregistrée)
 
     def __init__(self, settings: WatchSettings, parent=None, instrument=None,
-                 snapshot_only: bool = False):
+                 snapshot_only: bool = False, preview_only: bool = False,
+                 preview: float | None = None):
         super().__init__(parent)
         self.settings = settings
         self.snapshot_only = snapshot_only
+        self.preview_only = preview_only
+        # période de l'aperçu (s), None : pas d'aperçu ; lue par le fil, écrite par
+        # set_preview (affectation d'un float : atomique)
+        self._preview = 0.0 if preview_only and preview is None else preview
+        self._last_preview = 0.0
+        self.previews = 0               # images d'aperçu envoyées
         self._instrument = instrument   # tests : instrument fourni (sinon selon la liaison)
         self._cancel = threading.Event()
         self._snapshot = threading.Event()
@@ -78,6 +92,21 @@ class WatchWorker(QtCore.QThread):
         """Capture immédiate, faite par la boucle dès que possible."""
         self._snapshot.set()
 
+    def set_preview(self, period: float | None) -> None:
+        """Aperçu toutes les period s (0 : sans pause), None : arrêté."""
+        self._preview = None if period is None else max(float(period), 0.0)
+
+    def _preview_due(self) -> bool:
+        period = self._preview
+        return period is not None and time.monotonic() - self._last_preview >= period
+
+    def _send_preview(self, instrument) -> None:
+        self._last_preview = time.monotonic()
+        data = instrument.screenshot(self.settings.capture)
+        self._last_preview = time.monotonic()   # période comptée entre deux images
+        self.previews += 1
+        self.previewed.emit(data)
+
     def run(self):
         self.count = 0
         try:
@@ -88,6 +117,10 @@ class WatchWorker(QtCore.QThread):
                 self.connected.emit(instrument.identify())
                 if self.snapshot_only:
                     self._capture(instrument, ORIGIN_MANUAL)
+                    return
+                if self.preview_only:
+                    # aucune écriture : l'écran est montré tel quel jusqu'à l'annulation
+                    self._wait(instrument, lambda: False, None, PREVIEW_PERIOD)
                     return
                 if instrument.is_single():
                     # chaque acquisition est décidée par l'utilisateur : pas d'exigence
@@ -132,17 +165,37 @@ class WatchWorker(QtCore.QThread):
               period: float = 0.15) -> bool:
         """
         Attend condition() (au plus timeout s ; None : sans limite). Les captures
-        immédiates demandées entre-temps sont faites au passage.
+        immédiates demandées et les images d'aperçu dues entre-temps sont faites au
+        passage.
         """
         end = None if timeout is None else time.monotonic() + timeout
         while True:
             remaining = None if end is None else max(end - time.monotonic(), 0.0)
-            done = wait_until(lambda: self._snapshot.is_set() or condition(), remaining,
-                              self._cancel.is_set, period)
-            if not self._snapshot.is_set():
-                return done
-            self._snapshot.clear()
-            self._capture(instrument, ORIGIN_MANUAL)
+            met = []
+
+            def ready() -> bool:
+                if self._snapshot.is_set():
+                    return True
+                if condition():         # avant l'aperçu : période 0 ne masque rien
+                    met.append(True)
+                    return True
+                # échéance de l'aperçu vue à la période d'interrogation
+                return self._preview_due()
+
+            done = wait_until(ready, remaining, self._cancel.is_set, period)
+            if self._snapshot.is_set():
+                self._snapshot.clear()
+                self._capture(instrument, ORIGIN_MANUAL)
+                if met:
+                    return True
+            elif met:
+                return True
+            elif done:
+                self._send_preview(instrument)
+            else:
+                return False
+            if end is not None and time.monotonic() >= end:
+                return condition()      # aperçu sans pause : l'attente finit quand même
 
     def _loop(self, instrument) -> None:
         s = self.settings

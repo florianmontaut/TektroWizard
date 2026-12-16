@@ -4,11 +4,14 @@ Relie la fenêtre, les réglages, la surveillance de l'oscilloscope et l'enregis
 
     - « Démarrer » lance un WatchWorker : à chaque déclenchement, l'image arrive ici, est
       enregistrée aussitôt dans le dossier de la séance, puis affichée ;
-    - la liste de gauche montre les captures de la séance en cours (ou de la dernière).
+    - la liste de gauche montre les captures de la séance en cours (ou de la dernière) ;
+    - « Aperçu en direct » montre l'écran de l'oscilloscope en continu, sans rien
+      enregistrer : par le fil de surveillance s'il tourne, sinon par un fil à part.
 """
 from __future__ import annotations
 
 import pathlib
+import time
 
 from pyqtgraph.parametertree import Parameter
 from PyQt6 import QtCore, QtGui, QtWidgets
@@ -42,6 +45,8 @@ class MainController(QtCore.QObject):
         self.session: CaptureSession | None = None
         self._worker: WatchWorker | None = None      # surveillance
         self._snapshot: WatchWorker | None = None    # capture immédiate hors surveillance
+        self._preview: WatchWorker | None = None     # aperçu en direct hors surveillance
+        self._frames: list[float] = []               # instants des dernières images d'aperçu
         self._closed = False
 
         # modèle Qt parenté à sa vue : détruit avec elle, dans l'ordre
@@ -54,6 +59,7 @@ class MainController(QtCore.QObject):
         view.actionTestLink.triggered.connect(self.test_link)
         view.actionWatch.triggered.connect(self.toggle_watch)
         view.actionSnapshot.triggered.connect(self.capture_now)
+        view.actionPreview.toggled.connect(self.set_preview)
         view.actionOpenFolder.triggered.connect(self.open_folder)
         view.actionCopy.triggered.connect(self.copy_image)
         view.actionOptions.triggered.connect(self.edit_options)
@@ -100,6 +106,11 @@ class MainController(QtCore.QObject):
                 dict(name="Lire les réglages", type="bool", value=True,
                      tip="Échelles, positions et base de temps enregistrés avec chaque "
                          "image (index.json), pour la numérisation des courbes"),
+                dict(name="Période de l'aperçu", type="float", value=0.5, step=0.1,
+                     limits=(0.0, 60.0), suffix="s",
+                     tip="Aperçu en direct : durée entre deux images (0 : aussi vite que "
+                         "la liaison le permet). Chaque image est exportée par "
+                         "l'oscilloscope : quelques images par seconde au mieux"),
                 dict(name="Déclenchement", type="str", value="", readonly=True),
                 dict(name="Images de la séance", type="int", value=0, readonly=True),
             ]),
@@ -107,6 +118,8 @@ class MainController(QtCore.QObject):
         self._restore_parameters(self.options.get("parameters", {}))
         link = self.params.child("Liaison")
         link.child("Type").sigValueChanged.connect(self._link_changed)
+        self.params.child("Surveillance", "Période de l'aperçu").sigValueChanged.connect(
+            self._preview_period_changed)
         self._link_changed()
         self.view.parameters.setParameters(self.params, showTop=False)
 
@@ -190,7 +203,14 @@ class MainController(QtCore.QObject):
 
     @property
     def busy(self) -> bool:
-        return self._worker is not None or self._snapshot is not None
+        return any(w is not None for w in (self._worker, self._snapshot, self._preview))
+
+    @property
+    def previewing(self) -> bool:
+        return self.view.actionPreview.isChecked()
+
+    def preview_period(self) -> float:
+        return float(self.params.child("Surveillance")["Période de l'aperçu"])
 
     def toggle_watch(self):
         if self.watching:
@@ -199,7 +219,7 @@ class MainController(QtCore.QObject):
             self.start_watch()
 
     def start_watch(self):
-        if self.busy:
+        if self._worker is not None or self._snapshot is not None:
             return
         watch = self.watch_settings()
         try:
@@ -210,9 +230,14 @@ class MainController(QtCore.QObject):
         self.session = CaptureSession(self.options["captures_dir"],
                                       capture_settings=watch.capture.to_dict())
         self.capture_model.clear()
-        self.view.image.clear_image("En attente d'un déclenchement...")
+        if not self.previewing:
+            self.view.image.clear_image("En attente d'un déclenchement...")
         self._set_state("Images de la séance", 0)
-        self._worker = self._make_worker(watch)
+        # une seule liaison : l'aperçu passe au fil de surveillance
+        self._stop_preview_worker()
+        self._worker = self._make_worker(
+            watch, preview=self.preview_period() if self.previewing else None)
+        self._worker.previewed.connect(self._on_previewed)
         self._worker.connected.connect(self._on_connected)
         self._worker.armed.connect(self._on_armed)
         self._worker.waiting.connect(self._on_waiting)
@@ -224,9 +249,15 @@ class MainController(QtCore.QObject):
         self._update_actions()
         self._worker.start()
 
-    def _make_worker(self, watch: WatchSettings, snapshot_only=False) -> WatchWorker:
+    def _make_worker(self, watch: WatchSettings, **options) -> WatchWorker:
         """Point d'entrée des tests (instrument simulé plus rapide)."""
-        return WatchWorker(watch, self, snapshot_only=snapshot_only)
+        return WatchWorker(watch, self, **options)
+
+    def _ensure_session(self, watch: WatchSettings) -> None:
+        if self.session is None:
+            self.session = CaptureSession(self.options["captures_dir"],
+                                          capture_settings=watch.capture.to_dict())
+            self.capture_model.clear()
 
     def capture_now(self):
         """
@@ -246,10 +277,11 @@ class MainController(QtCore.QObject):
         except InstrumentError as error:
             self._error(str(error))
             return
-        if self.session is None:
-            self.session = CaptureSession(self.options["captures_dir"],
-                                          capture_settings=watch.capture.to_dict())
-            self.capture_model.clear()
+        self._ensure_session(watch)
+        if self._preview is not None:           # liaison déjà ouverte par l'aperçu
+            self._preview.request_snapshot()
+            self._status("Capture immédiate demandée...")
+            return
         self._snapshot = self._make_worker(watch, snapshot_only=True)
         self._snapshot.connected.connect(self._on_connected)
         self._snapshot.captured.connect(self._on_captured)
@@ -316,14 +348,105 @@ class MainController(QtCore.QObject):
         folder = self.session.folder if self.session and len(self.session) else None
         self._status(f"Surveillance arrêtée : {count} image(s)"
                      + (f" dans {folder}" if folder else "") + ".", 0)
-        if self.capture_model.rowCount() == 0:
+        if self.capture_model.rowCount() == 0 and not self.previewing:
             self.view.image.clear_image()
 
     def _on_worker_finished(self):
         self._worker = None
         if not self._closed:
             self.view.stateLabel.setText("Arrêté")
+            if self.previewing:                 # l'aperçu continue, par son propre fil
+                self._start_preview_worker()
             self._update_actions()
+
+    # ------------------------------------------------------------ aperçu en direct
+    def set_preview(self, enabled: bool):
+        """
+        Aperçu en direct (F6) : l'écran de l'oscilloscope affiché en continu, rien
+        d'enregistré. Pendant la surveillance, fait par son fil (sans désarmer).
+        """
+        self._frames.clear()
+        if enabled:
+            if self._worker is not None:
+                self._worker.set_preview(self.preview_period())
+            else:
+                self._start_preview_worker()
+            self._status("Aperçu en direct...")
+        else:
+            if self._worker is not None:
+                self._worker.set_preview(None)
+            self._stop_preview_worker()
+            if self._worker is None and self._snapshot is None:
+                self.view.stateLabel.setText("Arrêté")
+            self._show_current()
+            self._status("Aperçu arrêté.")
+        self._update_actions()
+
+    def _preview_period_changed(self, *_):
+        if self.previewing:
+            for worker in (self._worker, self._preview):
+                if worker is not None:
+                    worker.set_preview(self.preview_period())
+
+    def _start_preview_worker(self):
+        if self._preview is not None or self._snapshot is not None:
+            return
+        watch = self.watch_settings()
+        try:
+            watch.capture.validate()
+        except InstrumentError as error:
+            self._error(str(error))
+            self._uncheck_preview()
+            return
+        self._preview = self._make_worker(watch, preview_only=True,
+                                          preview=self.preview_period())
+        self._preview.connected.connect(self._on_connected)
+        self._preview.previewed.connect(self._on_previewed)
+        self._preview.captured.connect(self._on_captured)
+        self._preview.failed.connect(self._on_failed)
+        self._preview.finished.connect(self._on_preview_finished)
+        self._set_running_state("Aperçu en direct")
+        self._update_actions()
+        self._preview.start()
+
+    def _stop_preview_worker(self):
+        """Arrête le fil d'aperçu et attend sa fin (la liaison est libérée)."""
+        worker, self._preview = self._preview, None
+        if worker is not None:
+            worker.cancel()
+            worker.wait(dpo7000.DPO7000.TIMEOUT_MS + 5000)
+
+    def _on_preview_finished(self):
+        if self.sender() is not self._preview:  # fil déjà remplacé (surveillance)
+            return
+        self._preview = None
+        if self._closed:
+            return
+        if self.previewing and self._worker is None:
+            self._uncheck_preview()             # arrêt sur erreur : bouton relâché
+        self.view.stateLabel.setText("Arrêté")
+        self._update_actions()
+
+    def _uncheck_preview(self):
+        action = self.view.actionPreview
+        action.blockSignals(True)
+        action.setChecked(False)
+        action.blockSignals(False)
+        self._show_current()
+
+    def _on_previewed(self, data: bytes):
+        if self._closed or not self.previewing:
+            return
+        pixmap = QtGui.QPixmap()
+        pixmap.loadFromData(data)
+        if pixmap.isNull():
+            return
+        self.view.image.set_image(pixmap)
+        now = time.monotonic()
+        self._frames = [t for t in self._frames if now - t < 5.0] + [now]
+        if len(self._frames) > 1:
+            rate = (len(self._frames) - 1) / (self._frames[-1] - self._frames[0])
+            self._status(f"Aperçu en direct : {rate:.1f} image(s)/s", 3000)
 
     def _set_running_state(self, text: str):
         self.view.stateLabel.setText(text)
@@ -334,6 +457,7 @@ class MainController(QtCore.QObject):
         theme.set_action_icon(v.actionWatch, "stop" if self.watching else "play")
         v.actionWatch.setEnabled(self._snapshot is None)
         v.actionSnapshot.setEnabled(self._snapshot is None)
+        v.actionPreview.setEnabled(self._snapshot is None)
         v.actionTestLink.setEnabled(not self.busy)
         self.params.child("Liaison").setOpts(enabled=not self.busy)
         self.params.child("Image").setOpts(enabled=not self.busy)
@@ -356,13 +480,21 @@ class MainController(QtCore.QObject):
         self.view.captureList.scrollTo(item.index())
 
     def _on_current_changed(self, current, _previous):
-        if not current.isValid():
-            return
+        if not current.isValid() or self.previewing:
+            return                  # aperçu : l'image en direct reste affichée
         pixmap = QtGui.QPixmap(current.data(PATH_ROLE))
         if pixmap.isNull():
             self.view.image.clear_image("Image illisible")
         else:
             self.view.image.set_image(pixmap)
+
+    def _show_current(self):
+        """Image de la capture choisie (après l'aperçu), sinon écran vide."""
+        index = self.view.captureList.currentIndex()
+        if index.isValid():
+            self._on_current_changed(index, None)
+        else:
+            self.view.image.clear_image()
 
     def copy_image(self):
         index = self.view.captureList.currentIndex()
@@ -401,7 +533,7 @@ class MainController(QtCore.QObject):
 
     def _on_closing(self):
         self._closed = True
-        for worker in (self._worker, self._snapshot):
+        for worker in (self._worker, self._snapshot, self._preview):
             if worker is not None:
                 worker.cancel()
                 # un transfert GPIB en cours n'est pas interrompu : au pire, délai VISA
