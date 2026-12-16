@@ -12,7 +12,11 @@ envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes
 Étapes : identification, mode de déclenchement, une capture d'écran par contenu
 (EXPort:VIEW relu à l'appareil, dimensions de l'image), réglages des voies et de la base
 de temps (enregistrés avec chaque image par l'application),
-puis une acquisition unique : armer et attendre un déclenchement (Ctrl+C pour passer).
+système de fichiers (dossier courant, liste, place libre : base de l'explorateur
+distant), puis une acquisition unique : armer et attendre un déclenchement (Ctrl+C pour
+passer).
+
+    python tools\\essai_liaison.py --ip 192.168.1.3 --dossier "C:/TekScope"
 """
 import argparse
 import json
@@ -87,6 +91,46 @@ def show_state(scope) -> None:
         print("    toutes les requêtes ont répondu")
 
 
+def show_files(scope, folder: str = "") -> None:
+    """
+    Commandes FILESystem (explorateur distant à venir) : réponses brutes affichées en
+    entier, pour savoir ce que ce firmware donne (noms seuls, tailles, dossiers...).
+    Requêtes sans réponse : délai court (2 s), sans arrêter l'essai.
+    """
+    def show(title, command):
+        print(f"\n=== {title} ({command})")
+        start = time.monotonic()
+        answer = scope._optional_query(command)
+        if answer is None:
+            print("    sans réponse (inconnue de ce firmware ?)")
+        else:
+            print(f"    OK ({time.monotonic() - start:.2f} s), {len(answer)} caractères :")
+            for line in answer.replace('","', '",\n"').splitlines()[:60]:
+                print(f"    {line}")
+        return answer
+
+    start_dir = show("Dossier courant", "FILESystem:CWD?")
+    show("Contenu du dossier courant", "FILESystem:DIR?")
+    show("Liste détaillée (modèles récents seulement)", "FILESystem:LDIR?")
+    show("Place libre", "FILESystem:FREESpace?")
+    show("Résumé du système de fichiers", "FILESystem?")
+    for target in [folder] if folder else ["C:/"]:
+        print(f'\n=== Changement de dossier (FILESystem:CWD "{target}")')
+        try:
+            scope._write(f'FILESystem:CWD "{target}"')
+        except InstrumentError as error:
+            print(f"    ÉCHEC : {error}")
+            continue
+        show("Dossier courant après CWD", "FILESystem:CWD?")
+        show(f"Contenu de {target}", "FILESystem:DIR?")
+        show("Erreurs signalées (ALLEv?)", "ALLEv?")
+    if start_dir:                             # dossier de départ rétabli
+        try:
+            scope._write(f"FILESystem:CWD {start_dir}")
+        except InstrumentError:
+            pass
+
+
 def search(host: str = "") -> int:
     """Recherche (diffusion sur chaque carte du PC, plus host s'il est donné)."""
     print("Cartes du PC :", ", ".join(discovery.local_addresses()) or "aucune")
@@ -118,6 +162,11 @@ def main(argv=None) -> int:
     parser.add_argument("--recherche", action="store_true",
                         help="cherche les serveurs VXI-11 du réseau et les appareils GPIB, "
                              "affiche leur identité, puis s'arrête")
+    parser.add_argument("--dossier", default="",
+                        help="dossier de l'oscilloscope à lister (par défaut C:/)")
+    parser.add_argument("--fichiers", action="store_true",
+                        help="étape « système de fichiers » seule (identification "
+                             "comprise), sans capture ni acquisition")
     parser.add_argument("--fichier-distant", default=DEFAULT_REMOTE_FILE,
                         help="fichier temporaire sur le disque de l'oscilloscope")
     parser.add_argument("--sortie", default="essai_capture",
@@ -140,12 +189,16 @@ def main(argv=None) -> int:
         return 1
     try:
         step("Identification (*IDN?)", scope.identify)
+        if args.fichiers:
+            show_files(scope, args.dossier)
+            return 0
         step("Mode de déclenchement (TRIGger:A:MODe?)", scope.trigger_mode)
         step("État d'acquisition (ACQuire:STOPAfter?, ACQuire:STATE?)",
              lambda: (scope._query("ACQuire:STOPAfter?"), scope._query("ACQuire:STATE?")))
 
         capture_views(scope, args)
         show_state(scope)
+        show_files(scope, args.dossier)
         step("Erreurs signalées par l'oscilloscope (ALLEv?)",
              lambda: scope._query("ALLEv?"))
 

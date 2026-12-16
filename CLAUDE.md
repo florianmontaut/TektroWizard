@@ -34,7 +34,21 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - `main.py` : point d'entrée, délègue à `qtsocle.app.run`.
 - `instrument/dpo7000.py` : `DPO7000` (pyvisa), `SimulatedScope`, `CaptureSettings`,
   lecture des blocs IEEE 488.2.
-- `model/capture_session.py` : dossier daté par séance, une image par fichier, `index.json`.
+- `model/capture_session.py` : dossier daté par séance (date de la première image si le
+  début n'est pas donné, suffixe `_2` si le dossier existe), une image par fichier,
+  `index.json`. Annotations : `comment`, `parameters` (`KeyParameter` symbole, unité,
+  valeur courante), par capture « commentaire » et « parametres » (symbole -> valeur, en
+  texte) ; `add_parameter` (valeur copiée dans les captures existantes),
+  `edit_parameter` (renommage propagé ; valeur courante = captures suivantes),
+  `set_capture`, `sorted_captures` (`value_key` : nombres, puis texte, vide à la fin),
+  `load(dossier)` (séance rouverte, `loaded`, clés inconnues de l'index gardées).
+- `controller/annotations.py` : `Annotations`, arbre sous les vignettes
+  (`MainWindow.annotations`, partage vertical `leftSplitter`) : Séance (commentaire,
+  Trier par, Paramètres clés : `addText`, groupes `k<i>` supprimables) et Capture n°x
+  (commentaire, `v<i>`). Ajout / retrait : arbre refait au tour suivant (`_later`), jamais
+  dans son propre signal ; modification : titres sur place (`_retitle`). index.json écrit
+  `SAVE_DELAY_MS` après la dernière frappe (`flush` au changement de séance et à la
+  fermeture). Refus (symbole vide, en double) : signal `refused`.
 - `controller/watcher.py` : `WatchWorker` (QThread) armer / attendre / capturer / réarmer.
 - `model/devices.py` : `Device` (nom, liaison, adresse GPIB / IP, modèle, série),
   `DeviceList` (par nom, `find_serial`, `unique_name`), `parse_idn` -> `Identity`.
@@ -86,6 +100,12 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   liaison resynchronisée. Sert à numériser les courbes sans lire les textes de l'écran.
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
+- Séance toujours présente (`MainController._set_session`) : vide au lancement, avec les
+  paramètres clés de la fois précédente (`options["key_parameters"]`) ; « Démarrer » et
+  une capture après « Ouvrir une séance » (`open_session`, `_ask_folder` pour les tests)
+  en créent une nouvelle (`_new_session`, paramètres et valeurs courantes repris).
+  Vignettes (`_fill_list`, `NUMBER_ROLE`, icônes gardées dans `_icons`) : numéro, heure,
+  « manuelle », paramètres renseignés ; commentaire en infobulle ; ordre de « Trier par ».
 - Plusieurs oscilloscopes (16/12/2026 : trois 7054, DPO7054C et TDS 7054 sous Windows 98) :
   paramètre « Oscilloscope » (liste + `OTHER_DEVICE`), actions « Enregistrer dans la
   liste » / « Retirer de la liste » (`save_device`, `remove_device`, nom par
@@ -130,6 +150,9 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `020000000017` dans `HKLM\System\CurrentControlSet\Services\Class\Net\<carte>`
   (16/12/2026, ping OK). Adresse IP 192.168.1.3 (PC passé en 192.168.1.5).
 - Commandes de capture (`EXPort`, `FILESystem:READFile`) non essayées sur ce firmware.
+- Explorateur de fichiers distant prévu (lecture seule, rapatriement) : réponses de
+  `FILESystem:CWD?`, `DIR?`, `LDIR?`, `FREESpace?` à relever d'abord sur le DPO et le TDS
+  (`essai_liaison.py --fichiers [--dossier ...]`).
 
 ## Non validé sur l'appareil réel
 

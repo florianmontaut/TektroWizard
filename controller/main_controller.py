@@ -5,6 +5,9 @@ Relie la fenêtre, les réglages, la surveillance de l'oscilloscope et l'enregis
     - « Démarrer » lance un WatchWorker : à chaque déclenchement, l'image arrive ici, est
       enregistrée aussitôt dans le dossier de la séance, puis affichée ;
     - la liste de gauche montre les captures de la séance en cours (ou de la dernière) ;
+    - annotations sous la liste (controller/annotations.py) : commentaires, paramètres
+      clés de la séance et valeurs par capture ; « Ouvrir une séance » pour annoter après
+      coup (une séance rouverte ne reçoit pas de capture : la suivante en crée une) ;
     - liste d'appareils (« Oscilloscope ») : nom, liaison, adresse, reconnus par leur
       numéro de série ; « Rechercher » trouve ceux qui répondent (réseau, GPIB).
 """
@@ -15,17 +18,19 @@ import pathlib
 from pyqtgraph.parametertree import Parameter
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from controller.annotations import Annotations
 from controller.search import Found, SearchWorker
 from controller.watcher import ORIGIN_MANUAL, WatchSettings, WatchWorker
 from instrument import dpo7000
 from instrument.dpo7000 import CaptureSettings, InstrumentError, open_instrument
-from model.capture_session import CaptureSession, SessionError
+from model.capture_session import CaptureSession, KeyParameter, SessionError
 from model.devices import Device, DeviceList, parse_idn
 from qtsocle import options_panel, settings, theme
 from ressources import app_settings
 
 APP = "TektroWizard"
 PATH_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
+NUMBER_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
 
 # paramètres readonly : affichage seulement, jamais enregistrés
 STATE_PARAMS = ("Appareil", "Déclenchement", "Images de la séance")
@@ -46,6 +51,7 @@ class MainController(QtCore.QObject):
                                      {"dark_mode": False, "parameters": {},
                                       **options_panel.schema_defaults(self.schema)})
         self.session: CaptureSession | None = None
+        self._icons: dict[int, QtGui.QIcon] = {}    # vignettes par numéro de capture
         self._worker: WatchWorker | None = None      # surveillance
         self._snapshot: WatchWorker | None = None    # capture immédiate hors surveillance
         self._search: SearchWorker | None = None     # recherche des oscilloscopes
@@ -58,6 +64,14 @@ class MainController(QtCore.QObject):
         view.captureList.setModel(self.capture_model)
 
         self._init_parameters()
+        self.annotations = Annotations(view.annotations, self)
+        self.annotations.changed.connect(self._refresh_item_texts)
+        self.annotations.sort_changed.connect(self._fill_list)
+        self.annotations.refused.connect(self._on_refused)
+        # séance vide (paramètres clés de la dernière fois) : annotable avant la 1re image
+        self._set_session(self._new_session(parameters=[
+            KeyParameter.from_dict(p) for p in self.options.get("key_parameters") or ()
+            if isinstance(p, dict)]))
 
         # slots en méthodes liées (pas de lambda qui garderait le contrôleur en vie)
         view.actionTestLink.triggered.connect(self.test_link)
@@ -65,6 +79,7 @@ class MainController(QtCore.QObject):
         view.actionWatch.triggered.connect(self.toggle_watch)
         view.actionSnapshot.triggered.connect(self.capture_now)
         view.actionOpenFolder.triggered.connect(self.open_folder)
+        view.actionOpenSession.triggered.connect(self.open_session)
         view.actionCopy.triggered.connect(self.copy_image)
         view.actionOptions.triggered.connect(self.edit_options)
         view.actionDark.toggled.connect(self.set_dark_mode)
@@ -430,11 +445,8 @@ class MainController(QtCore.QObject):
         except InstrumentError as error:
             self._error(str(error))
             return
-        self.session = CaptureSession(self.options["captures_dir"],
-                                      capture_settings=watch.capture.to_dict())
-        self.capture_model.clear()
+        self._set_session(self._new_session(watch.capture.to_dict()))
         self.view.image.clear_image("En attente d'un déclenchement...")
-        self._set_state("Images de la séance", 0)
         self._worker = self._make_worker(watch)
         self._worker.connected.connect(self._on_connected)
         self._worker.armed.connect(self._on_armed)
@@ -469,10 +481,11 @@ class MainController(QtCore.QObject):
         except InstrumentError as error:
             self._error(str(error))
             return
-        if self.session is None:
-            self.session = CaptureSession(self.options["captures_dir"],
-                                          capture_settings=watch.capture.to_dict())
-            self.capture_model.clear()
+        if self.session is None or self.session.loaded:
+            # séance rouverte pour l'annoter : la capture ouvre une nouvelle séance
+            self._set_session(self._new_session(watch.capture.to_dict()))
+        elif len(self.session) == 0:
+            self.session.capture_settings = watch.capture.to_dict()
         self._snapshot = self._make_worker(watch, snapshot_only=True)
         self._snapshot.connected.connect(self._on_connected)
         self._snapshot.captured.connect(self._on_captured)
@@ -529,10 +542,18 @@ class MainController(QtCore.QObject):
             self._error(f"La capture n'a pas pu être enregistrée.\n{error}")
             return
         manual = origin == ORIGIN_MANUAL
-        self._add_item(path, data, when, manual)
+        capture = self.session.captures[-1]
+        self._icons[capture["numero"]] = self._icon(data=data)
+        if len(self.session) == 1:
+            self.annotations.rebuild()          # titre : dossier de la séance créé
+        self._fill_list(select=capture["numero"])
         self._set_state("Images de la séance", len(self.session))
         self._status(f"Capture{' immédiate' if manual else ''} n°{len(self.session)} à "
                      f"{when:%H:%M:%S} : {path.name}")
+
+    def _on_refused(self, message: str):
+        if not self._closed:
+            self._error(message)
 
     def _on_failed(self, message: str):
         if not self._closed:
@@ -565,29 +586,141 @@ class MainController(QtCore.QObject):
         v.actionSnapshot.setEnabled(idle)
         v.actionTestLink.setEnabled(not self.busy)
         v.actionSearch.setEnabled(not self.busy)
+        v.actionOpenSession.setEnabled(not self.busy)
         self.params.child("Liaison").setOpts(enabled=not self.busy)
         self.params.child("Image").setOpts(enabled=not self.busy)
 
     # ------------------------------------------------------------ captures
-    def _add_item(self, path: pathlib.Path, data: bytes, when, manual=False):
+    def _new_session(self, capture_settings: dict | None = None,
+                     parameters=None) -> CaptureSession:
+        """Nouvelle séance : paramètres clés (et valeurs courantes) de la séance affichée."""
+        if parameters is None:
+            parameters = self.session.parameters if self.session is not None else ()
+        if capture_settings is None:
+            capture_settings = self.capture_settings().to_dict()
+        return CaptureSession(self.options["captures_dir"],
+                              capture_settings=capture_settings, parameters=parameters)
+
+    def _set_session(self, session: CaptureSession):
+        self.annotations.flush()
+        self.session = session
+        self._icons.clear()
+        self.annotations.set_session(session)
+        self._fill_list()
+        self._set_state("Images de la séance", len(session))
+        if self.capture_model.rowCount() == 0:
+            self.view.image.clear_image()
+
+    def _icon(self, data: bytes | None = None, path=None) -> QtGui.QIcon:
         pixmap = QtGui.QPixmap()
-        pixmap.loadFromData(data)
-        item = QtGui.QStandardItem(f"{path.stem.split('_', 1)[0]}  {when:%H:%M:%S}"
-                                   + ("\nmanuelle" if manual else ""))
-        item.setData(str(path), PATH_ROLE)
-        item.setToolTip(str(path))
-        if not pixmap.isNull():
-            item.setIcon(QtGui.QIcon(pixmap.scaled(
-                self.view.captureList.iconSize(), QtCore.Qt.AspectRatioMode.KeepAspectRatio,
-                QtCore.Qt.TransformationMode.SmoothTransformation)))
-        self.capture_model.appendRow(item)
-        # la dernière capture s'affiche (la sélection suit l'arrivée des images)
-        self.view.captureList.setCurrentIndex(item.index())
-        self.view.captureList.scrollTo(item.index())
+        if data is not None:
+            pixmap.loadFromData(data)
+        elif path is not None:
+            pixmap.load(str(path))
+        if pixmap.isNull():
+            return QtGui.QIcon()
+        return QtGui.QIcon(pixmap.scaled(
+            self.view.captureList.iconSize(), QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+            QtCore.Qt.TransformationMode.SmoothTransformation))
+
+    def _item_text(self, capture: dict) -> str:
+        """« 0003  14:12:05 », origine manuelle, paramètres renseignés."""
+        when = str(capture.get("date", ""))
+        time_text = when[11:19] if len(when) >= 19 else ""
+        lines = [f"{capture.get('numero', 0):04d}  {time_text}"]
+        if capture.get("origine") == ORIGIN_MANUAL:
+            lines.append("manuelle")
+        values = capture.get("parametres", {})
+        shown = []
+        for p in self.session.parameters:
+            value = values.get(p.symbol, "")
+            if value:
+                shown.append(f"{p.symbol} = {value}" + (f" {p.unit}" if p.unit else ""))
+        if shown:
+            lines.append(" · ".join(shown))
+        return "\n".join(lines)
+
+    def _item_tip(self, capture: dict) -> str:
+        path = str(self.session.path_of(capture))
+        comment = capture.get("commentaire", "")
+        return f"{comment}\n\n{path}" if comment else path
+
+    def _fill_list(self, select: int | None = None):
+        """
+        Vignettes de la séance, dans l'ordre choisi (numéro ou paramètre clé) ; la capture
+        select (sinon celle choisie, sinon la dernière) reste choisie.
+        """
+        view = self.view.captureList
+        if select is None:
+            current = view.currentIndex()
+            select = current.data(NUMBER_ROLE) if current.isValid() else None
+        self.capture_model.clear()
+        if self.session is None:
+            return
+        target = None
+        for capture in self.session.sorted_captures(self.annotations.sort_by):
+            number = capture.get("numero", 0)
+            if number not in self._icons:
+                self._icons[number] = self._icon(path=self.session.path_of(capture))
+            item = QtGui.QStandardItem(self._item_text(capture))
+            item.setData(str(self.session.path_of(capture)), PATH_ROLE)
+            item.setData(number, NUMBER_ROLE)
+            item.setToolTip(self._item_tip(capture))
+            item.setIcon(self._icons[number])
+            self.capture_model.appendRow(item)
+            if number == select:
+                target = item
+        if target is None and self.capture_model.rowCount():
+            last = max(self.session.captures, key=lambda c: c.get("numero", 0))
+            target = next(self.capture_model.item(row)
+                          for row in range(self.capture_model.rowCount())
+                          if self.capture_model.item(row).data(NUMBER_ROLE)
+                          == last.get("numero"))
+        if target is not None:
+            view.setCurrentIndex(target.index())
+            view.scrollTo(target.index())
+        else:
+            self.annotations.show_capture(None)
+
+    def _refresh_item_texts(self):
+        if self.session is None:
+            return
+        for row in range(self.capture_model.rowCount()):
+            item = self.capture_model.item(row)
+            capture = self.session.capture(item.data(NUMBER_ROLE))
+            if capture is not None:
+                item.setText(self._item_text(capture))
+                item.setToolTip(self._item_tip(capture))
+
+    def open_session(self, folder=None):
+        """Rouvre une séance enregistrée (dossier, ou son index.json) pour l'annoter."""
+        if self.busy:
+            self._status("Arrêtez d'abord la surveillance.")
+            return
+        if folder is None:
+            folder = self._ask_folder()
+            if not folder:
+                return
+        try:
+            session = CaptureSession.load(folder)
+        except SessionError as error:
+            self._error(str(error))
+            return
+        self._set_session(session)
+        self._status(f"Séance {session.folder.name} : {len(session)} image(s).")
+
+    def _ask_folder(self) -> str:
+        """Dossier de séance choisi (remplacé dans les tests)."""
+        start = (str(self.session.folder.parent) if self.session is not None
+                 else self.options["captures_dir"])
+        return QtWidgets.QFileDialog.getExistingDirectory(
+            self.view, "Ouvrir une séance", start)
 
     def _on_current_changed(self, current, _previous):
         if not current.isValid():
+            self.annotations.show_capture(None)
             return
+        self.annotations.show_capture(current.data(NUMBER_ROLE))
         pixmap = QtGui.QPixmap(current.data(PATH_ROLE))
         if pixmap.isNull():
             self.view.image.clear_image("Image illisible")
@@ -626,6 +759,9 @@ class MainController(QtCore.QObject):
             self.save_settings()
 
     def save_settings(self):
+        self.annotations.flush()
+        if self.session is not None:            # paramètres clés de la prochaine fois
+            self.options["key_parameters"] = [p.to_dict() for p in self.session.parameters]
         self.options["parameters"] = self._parameter_values()
         settings.save(self.settings_path, self.options)
 

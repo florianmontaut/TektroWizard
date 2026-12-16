@@ -3,6 +3,7 @@ import json
 from instrument.dpo7000 import VIEW_GRATICULE
 from qtsocle import options_panel, theme
 
+from controller.main_controller import NUMBER_ROLE
 from helpers import dispose, make_controller, wait_for
 
 
@@ -307,4 +308,106 @@ def test_nom_d_appareil_dans_la_seance(tmp_path):
     wait_for(lambda: ctrl._snapshot is None)
     index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
     assert index["nom_appareil"] == "Banc 1"
+    dispose(ctrl)
+
+
+# ---------------------------------------------------------------- annotations
+def take_snapshots(ctrl, count):
+    for _ in range(count):
+        ctrl.capture_now()
+        wait_for(lambda: ctrl._snapshot is None)
+
+
+def annotation(ctrl, *path):
+    return ctrl.annotations.params.child(*path)
+
+
+def test_parametres_cles_dans_l_arbre(tmp_path):
+    from qtsocle import testing
+    ctrl = make_controller(tmp_path)
+    ctrl.annotations.add_parameter(symbol="Ve", unit="V", value="250")  # avant les images
+    take_snapshots(ctrl, 2)
+    assert [c["parametres"] for c in ctrl.session.captures] == [{"Ve": "250"}] * 2
+    # bouton « Ajouter un paramètre » : symbole proposé, ouvert pour être renommé
+    annotation(ctrl, "Séance", "Paramètres clés").sigAddNew.emit(None, None)
+    testing.process_events()
+    group = annotation(ctrl, "Séance", "Paramètres clés", "k1")
+    assert group.child("Symbole").value() == "P2" and group.opts["expanded"]
+    group.child("Symbole").setValue("Pout")
+    group.child("Unité").setValue("W")
+    group.child("Valeur courante").setValue("100")
+    testing.process_events()
+    assert group.title() == "Pout (W) = 100"
+    # la capture choisie (la dernière) : valeur propre et commentaire
+    assert annotation(ctrl, "Capture").title() == "Capture n°2"
+    annotation(ctrl, "Capture", "v1").setValue("200")
+    annotation(ctrl, "Capture", "Commentaire").setValue("charge nominale")
+    ctrl.annotations.flush()
+    index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
+    assert [c["parametres"] for c in index["captures"]] == [
+        {"Ve": "250", "Pout": ""}, {"Ve": "250", "Pout": "200"}]
+    assert index["captures"][1]["commentaire"] == "charge nominale"
+    assert "Pout = 200 W" in ctrl.capture_model.item(1).text()
+    # valeur courante : prochaine capture
+    take_snapshots(ctrl, 1)
+    assert ctrl.session.captures[-1]["parametres"]["Pout"] == "100"
+    # tri par Pout : 100, 200, puis la capture non renseignée
+    annotation(ctrl, "Séance", "Trier par").setValue("Pout")
+    numbers = [ctrl.capture_model.item(r).data(NUMBER_ROLE)
+               for r in range(3)]
+    assert numbers == [3, 2, 1]
+    # symbole en double : refusé, arbre rétabli
+    group.child("Symbole").setValue("Ve")
+    testing.process_events()
+    assert "existe déjà" in ctrl.errors[-1]
+    assert annotation(ctrl, "Séance", "Paramètres clés", "k1", "Symbole").value() == "Pout"
+    # retrait (menu du groupe)
+    annotation(ctrl, "Séance", "Paramètres clés", "k0").remove()
+    testing.process_events()
+    assert [p.symbol for p in ctrl.session.parameters] == ["Pout"]
+    assert "Ve" not in ctrl.session.captures[0]["parametres"]
+    dispose(ctrl)
+
+
+def test_parametres_gardes_d_une_seance_a_l_autre(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.annotations.add_parameter(symbol="Ve", unit="V", value="250")
+    take_snapshots(ctrl, 1)
+    ctrl.start_watch()                                  # nouvelle séance : mêmes paramètres
+    wait_for(lambda: ctrl.capture_model.rowCount() >= 1)
+    ctrl.stop_watch()
+    wait_for(lambda: not ctrl.watching)
+    assert ctrl.session.captures[0]["parametres"] == {"Ve": "250"}
+    dispose(ctrl)
+    ctrl = make_controller(tmp_path)                    # et au lancement suivant
+    assert [(p.symbol, p.value) for p in ctrl.session.parameters] == [("Ve", "250")]
+    dispose(ctrl)
+
+
+def test_ouvrir_une_seance(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.annotations.add_parameter(symbol="Ve", unit="V", value="250")
+    take_snapshots(ctrl, 2)
+    folder = ctrl.session.folder
+    dispose(ctrl)
+    ctrl = make_controller(tmp_path)
+    ctrl._ask_folder = lambda: str(folder)
+    ctrl.open_session()
+    assert ctrl.session.loaded and ctrl.capture_model.rowCount() == 2
+    assert annotation(ctrl, "Séance").title() == f"Séance {folder.name}"
+    assert annotation(ctrl, "Capture").title() == "Capture n°2"
+    ctrl.view.captureList.setCurrentIndex(ctrl.capture_model.index(0, 0))
+    annotation(ctrl, "Capture", "Commentaire").setValue("annotée après coup")
+    annotation(ctrl, "Séance", "Commentaire").setValue("Essais du 16/12")
+    dispose(ctrl)                                       # écrit à la fermeture
+    index = json.loads((folder / "index.json").read_text(encoding="utf-8"))
+    assert index["captures"][0]["commentaire"] == "annotée après coup"
+    assert index["commentaire"] == "Essais du 16/12"
+    # une capture après ouverture : nouvelle séance, pas l'ancienne
+    ctrl = make_controller(tmp_path)
+    ctrl.open_session(folder)
+    take_snapshots(ctrl, 1)
+    assert ctrl.session.folder != folder and len(ctrl.session) == 1
+    ctrl.open_session(tmp_path / "absent")
+    assert "pas une séance" in ctrl.errors[-1]
     dispose(ctrl)

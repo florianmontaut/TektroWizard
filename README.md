@@ -52,6 +52,8 @@ Avant le premier usage sur l'appareil, l'essai pas à pas de la liaison :
 ```
 python tools\essai_liaison.py --adresse 22
 python tools\essai_liaison.py --recherche
+python tools\essai_liaison.py --ip 192.168.1.3 --fichiers            (système de fichiers seul)
+python tools\essai_liaison.py --ip 192.168.1.3 --fichiers --dossier "C:/TekScope"
 ```
 
 ## Utilisation
@@ -66,6 +68,26 @@ python tools\essai_liaison.py --recherche
 5. *Capture immédiate* (F5) : l'écran tel qu'il est (zoom, curseurs, mesures ajoutées
    après coup), sans attendre de déclenchement ; pendant la surveillance comme en dehors.
    L'image rejoint la séance en cours, marquée « manuelle ».
+
+## Annotations
+
+Sous la liste des vignettes, l'arbre **Annotations** :
+
+- **Séance** : commentaire (objet de la série d'essais), tri des vignettes (par numéro ou
+  par la valeur d'un paramètre clé), et les **paramètres clés** : « Ajouter un
+  paramètre », puis symbole, unité et **valeur courante** (par exemple Ve, V, 250).
+  Un paramètre ajouté donne sa valeur à toutes les captures déjà prises ; chaque nouvelle
+  capture reçoit la valeur courante. Réglez donc « Pout = 200 » avant l'essai : toutes ses
+  captures porteront 200 W. Retrait : clic droit sur le paramètre, « Remove ».
+- **Capture n°x** (celle choisie) : commentaire et valeur de chaque paramètre, propres à
+  cette capture.
+- Les paramètres clés passent d'une séance à la suivante, et d'un lancement au suivant.
+- *Ouvrir une séance...* (Ctrl+O) rouvre une séance enregistrée pour l'annoter après coup.
+  Une capture faite ensuite ouvre une nouvelle séance (la séance rouverte n'est pas
+  complétée).
+
+Tout est écrit dans `index.json` : « commentaire » et « parametres » de la séance
+(symbole, unité, valeur courante) et de chaque capture (symbole -> valeur).
 
 Avec chaque image, les réglages de l'oscilloscope (échelles, positions, base de temps,
 déclenchement) sont enregistrés dans `index.json` : ils serviront à numériser les courbes.

@@ -87,6 +87,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                      "Capture l'écran de l'oscilloscope tel qu'il est (zoom, "
                                      "curseurs...), sans attendre de déclenchement (F5)")
         toolbar.addSeparator()
+        self.actionOpenSession = action("Ouvrir une séance...", "file",
+                                        "Rouvre une séance enregistrée pour l'annoter "
+                                        "(Ctrl+O)")
         self.actionOpenFolder = action("Ouvrir le dossier", "open",
                                        "Ouvre le dossier des captures de la séance")
         self.actionCopy = action("Copier", "export",
@@ -96,6 +99,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.actionDark = action("Thème sombre", "moon", "Thème sombre", checkable=True)
         self.actionCopy.setShortcut(QtGui.QKeySequence.StandardKey.Copy)
         self.actionSnapshot.setShortcut(QtGui.QKeySequence("F5"))
+        self.actionOpenSession.setShortcut(QtGui.QKeySequence.StandardKey.Open)
 
     def _build_panels(self):
         self.captureList = QtWidgets.QListView()
@@ -109,15 +113,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self.captureList.setEditTriggers(
             QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
 
+        # annotations (séance, capture choisie), sous les vignettes
+        self.annotations = ptree.ParameterTree()
+        self.annotations.setHeaderHidden(True)
+        self.leftSplitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
+        self.leftSplitter.addWidget(self.captureList)
+        self.leftSplitter.addWidget(self.annotations)
+        self.leftSplitter.setSizes([380, 320])
+
         self.image = ImageView()
         self.parameters = ptree.ParameterTree()
         self.parameters.setHeaderHidden(True)
 
         splitter = QtWidgets.QSplitter(QtCore.Qt.Orientation.Horizontal)
-        for widget in (self.captureList, self.image, self.parameters):
+        for widget in (self.leftSplitter, self.image, self.parameters):
             splitter.addWidget(widget)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([210, 700, 390])
+        splitter.setSizes([300, 650, 360])
         self.setCentralWidget(splitter)
 
         self.stateLabel = QtWidgets.QLabel("Arrêté")
