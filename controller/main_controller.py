@@ -4,7 +4,9 @@ Relie la fenêtre, les réglages, la surveillance de l'oscilloscope et l'enregis
 
     - « Démarrer » lance un WatchWorker : à chaque déclenchement, l'image arrive ici, est
       enregistrée aussitôt dans le dossier de la séance, puis affichée ;
-    - la liste de gauche montre les captures de la séance en cours (ou de la dernière).
+    - la liste de gauche montre les captures de la séance en cours (ou de la dernière) ;
+    - liste d'appareils (« Oscilloscope ») : nom, liaison, adresse, reconnus par leur
+      numéro de série ; « Rechercher » trouve ceux qui répondent (réseau, GPIB).
 """
 from __future__ import annotations
 
@@ -13,10 +15,12 @@ import pathlib
 from pyqtgraph.parametertree import Parameter
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from controller.search import Found, SearchWorker
 from controller.watcher import ORIGIN_MANUAL, WatchSettings, WatchWorker
 from instrument import dpo7000
 from instrument.dpo7000 import CaptureSettings, InstrumentError, open_instrument
 from model.capture_session import CaptureSession, SessionError
+from model.devices import Device, DeviceList, parse_idn
 from qtsocle import options_panel, settings, theme
 from ressources import app_settings
 
@@ -25,6 +29,8 @@ PATH_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 
 # paramètres readonly : affichage seulement, jamais enregistrés
 STATE_PARAMS = ("Appareil", "Déclenchement", "Images de la séance")
+OTHER_DEVICE = "(autre)"        # liaison saisie, hors de la liste d'appareils
+DEVICE_ACTIONS = ("Enregistrer dans la liste", "Retirer de la liste")
 
 
 class MainController(QtCore.QObject):
@@ -42,6 +48,9 @@ class MainController(QtCore.QObject):
         self.session: CaptureSession | None = None
         self._worker: WatchWorker | None = None      # surveillance
         self._snapshot: WatchWorker | None = None    # capture immédiate hors surveillance
+        self._search: SearchWorker | None = None     # recherche des oscilloscopes
+        self.devices = DeviceList.from_list(self.options.get("devices"))
+        self._filling = False                        # champs remplis depuis la liste
         self._closed = False
 
         # modèle Qt parenté à sa vue : détruit avec elle, dans l'ordre
@@ -52,6 +61,7 @@ class MainController(QtCore.QObject):
 
         # slots en méthodes liées (pas de lambda qui garderait le contrôleur en vie)
         view.actionTestLink.triggered.connect(self.test_link)
+        view.actionSearch.triggered.connect(self.search_devices)
         view.actionWatch.triggered.connect(self.toggle_watch)
         view.actionSnapshot.triggered.connect(self.capture_now)
         view.actionOpenFolder.triggered.connect(self.open_folder)
@@ -69,6 +79,10 @@ class MainController(QtCore.QObject):
     def _init_parameters(self):
         self.params = Parameter.create(name="Réglages", type="group", children=[
             dict(name="Liaison", type="group", children=[
+                dict(name="Oscilloscope", type="list", value=OTHER_DEVICE,
+                     limits=self._device_choices(),
+                     tip="Appareil de la liste : remplit la liaison et l'adresse. "
+                         "« Rechercher » choisit l'appareil branché"),
                 dict(name="Type", type="list", limits=list(dpo7000.LINKS),
                      value=dpo7000.LINK_SIMULATION),
                 dict(name="Adresse GPIB", type="int", value=dpo7000.DEFAULT_ADDRESS,
@@ -77,6 +91,10 @@ class MainController(QtCore.QObject):
                      tip="Liaison LAN : adresse de l'oscilloscope (Keysight Connection "
                          "Expert), ou ressource VISA complète TCPIP0::…::INSTR"),
                 dict(name="Appareil", type="str", value="", readonly=True),
+                dict(name=DEVICE_ACTIONS[0], type="action",
+                     tip="Garde la liaison et l'adresse sous un nom (l'appareil est "
+                         "reconnu ensuite par son numéro de série)"),
+                dict(name=DEVICE_ACTIONS[1], type="action"),
             ]),
             dict(name="Image", type="group", children=[
                 dict(name="Contenu", type="list", limits=list(dpo7000.VIEWS),
@@ -107,7 +125,11 @@ class MainController(QtCore.QObject):
         self._restore_parameters(self.options.get("parameters", {}))
         link = self.params.child("Liaison")
         link.child("Type").sigValueChanged.connect(self._link_changed)
+        link.child("Oscilloscope").sigValueChanged.connect(self._device_chosen)
+        link.child(DEVICE_ACTIONS[0]).sigActivated.connect(self.save_device)
+        link.child(DEVICE_ACTIONS[1]).sigActivated.connect(self.remove_device)
         self._link_changed()
+        self._device_chosen()
         self.view.parameters.setParameters(self.params, showTop=False)
 
     def _link_changed(self, *_):
@@ -116,6 +138,206 @@ class MainController(QtCore.QObject):
         kind = link["Type"]
         link.child("Adresse GPIB").setOpts(visible=kind == dpo7000.LINK_GPIB)
         link.child("Adresse IP").setOpts(visible=kind == dpo7000.LINK_LAN)
+
+    # ------------------------------------------------------------ liste d'appareils
+    def _device_choices(self) -> list[str]:
+        return self.devices.names() + [OTHER_DEVICE]
+
+    @property
+    def current_device(self) -> Device | None:
+        return self.devices.get(self.params.child("Liaison")["Oscilloscope"])
+
+    def _refresh_devices(self, select: str | None = None):
+        param = self.params.child("Liaison", "Oscilloscope")
+        name = select if select is not None else param.value()
+        choices = self._device_choices()
+        param.setLimits(choices)
+        param.setValue(name if name in choices else OTHER_DEVICE)
+        self.params.child("Liaison", DEVICE_ACTIONS[1]).setOpts(
+            enabled=self.current_device is not None)
+        self.options["devices"] = self.devices.to_list()
+
+    def _device_chosen(self, *_):
+        """Appareil choisi dans la liste : sa liaison et son adresse."""
+        device = self.current_device
+        link = self.params.child("Liaison")
+        link.child(DEVICE_ACTIONS[1]).setOpts(enabled=device is not None)
+        if device is None:
+            return
+        self._filling = True
+        try:
+            if device.link in dpo7000.LINKS:
+                link["Type"] = device.link
+            link["Adresse GPIB"] = device.address
+            if device.host:
+                link["Adresse IP"] = device.host
+        finally:
+            self._filling = False
+        self._set_state("Appareil", " ".join(p for p in (device.model, device.serial) if p))
+
+    def _link_fields(self) -> dict:
+        link = self.params.child("Liaison")
+        return dict(link=link["Type"], address=int(link["Adresse GPIB"]),
+                    host=link["Adresse IP"].strip())
+
+    def save_device(self, *_):
+        """
+        Enregistre la liaison affichée : met à jour l'appareil choisi, sinon en crée un
+        (nom demandé, proposé d'après l'identité lue).
+        """
+        identity = parse_idn(self.params.child("Liaison")["Appareil"])
+        if "," not in self.params.child("Liaison")["Appareil"]:
+            identity = None                 # pas d'identité lue (« ERREUR », vide...)
+        device = self.current_device
+        if device is None:
+            known = self.devices.find_serial(identity.serial) if identity else None
+            if known is not None:
+                device = known              # même oscilloscope : mis à jour
+            else:
+                default = self.devices.unique_name(identity.label if identity
+                                                   else "Oscilloscope")
+                name = self._ask_name(default)
+                if not name:
+                    return
+                name = name.strip()
+                if self.devices.get(name) is not None:
+                    self._error(f"Le nom « {name} » est déjà dans la liste.")
+                    return
+                device = Device(name=name, link="")
+        device.link, device.address, device.host = self._link_fields().values()
+        if identity is not None:
+            device.model, device.serial = identity.model, identity.serial
+        self.devices.put(device)
+        self._refresh_devices(select=device.name)
+        self.save_settings()
+        self._status(f"Appareil « {device.name} » enregistré ({device.where}).")
+
+    def remove_device(self, *_):
+        device = self.current_device
+        if device is None:
+            return
+        self.devices.remove(device.name)
+        self._refresh_devices(select=OTHER_DEVICE)
+        self.save_settings()
+        self._status(f"Appareil « {device.name} » retiré de la liste.")
+
+    def _ask_name(self, default: str) -> str | None:
+        """Nom d'un nouvel appareil (remplacé dans les tests)."""
+        name, ok = QtWidgets.QInputDialog.getText(
+            self.view, APP, "Nom de l'appareil :", text=default)
+        return name if ok else None
+
+    def _ask_choice(self, labels: list[str]) -> int | None:
+        """Choix parmi plusieurs appareils trouvés (remplacé dans les tests)."""
+        label, ok = QtWidgets.QInputDialog.getItem(
+            self.view, APP, "Plusieurs oscilloscopes répondent :", labels, 0, False)
+        return labels.index(label) if ok else None
+
+    def _identified(self, idn: str, found: Found | None = None) -> str:
+        """
+        Identité lue (essai de liaison, surveillance, recherche) : reconnaît l'appareil de
+        la liste par son numéro de série, le choisit et met à jour son adresse si elle a
+        changé. Renvoie un message (vide si rien à dire).
+        """
+        identity = parse_idn(idn)
+        known = self.devices.find_serial(identity.serial)
+        current = self.current_device
+        fields = self._link_fields()
+        if found is not None:               # adresse trouvée par la recherche
+            fields = dict(link=found.link,
+                          address=found.address or fields["address"],
+                          host=found.host or fields["host"])
+        if known is None:
+            if current is not None and not current.serial:
+                current.model, current.serial = identity.model, identity.serial
+                self.devices.put(current)   # première identification de l'appareil choisi
+                self._refresh_devices()
+                return ""
+            if current is not None and identity.serial.upper() != "SIMULATION":
+                return (f"Attention : l'oscilloscope joint ({identity.label}) n'est pas "
+                        f"« {current.name} » ({current.model} {current.serial}).")
+            if found is not None:
+                self._fill_fields(fields, select=OTHER_DEVICE)
+            return (f"{identity.label or idn} n'est pas dans la liste : « Enregistrer "
+                    "dans la liste » pour le garder.") if identity.serial.upper() \
+                != "SIMULATION" else ""
+        changed = ((known.link, known.address if known.link == dpo7000.LINK_GPIB else 0,
+                    known.host if known.link == dpo7000.LINK_LAN else "")
+                   != (fields["link"],
+                       fields["address"] if fields["link"] == dpo7000.LINK_GPIB else 0,
+                       fields["host"] if fields["link"] == dpo7000.LINK_LAN else ""))
+        old = known.where
+        if changed:
+            known.link, known.address, known.host = fields.values()
+            self.devices.put(known)
+        self._fill_fields(fields, select=known.name)
+        if changed:
+            self.save_settings()
+            return f"« {known.name} » : adresse mise à jour ({old} -> {known.where})."
+        return ""
+
+    def _fill_fields(self, fields: dict, select: str):
+        link = self.params.child("Liaison")
+        self._refresh_devices(select=select)
+        link["Type"] = fields["link"]
+        link["Adresse GPIB"] = fields["address"]
+        if fields["host"]:
+            link["Adresse IP"] = fields["host"]
+
+    # ------------------------------------------------------------ recherche
+    def search_devices(self):
+        """Cherche les oscilloscopes branchés (réseau VXI-11, GPIB), dans un fil à part."""
+        if self.busy:
+            return
+        hosts = [d.host for d in self.devices if d.link == dpo7000.LINK_LAN and d.host]
+        typed = self.params.child("Liaison")["Adresse IP"].strip()
+        if typed and not typed.upper().startswith("TCPIP"):
+            hosts.append(typed)
+        self._search = self._make_search(sorted(set(hosts)))
+        self._search.progress.connect(self._set_running_state)
+        self._search.found.connect(self._on_search_found)
+        self._search.finished.connect(self._on_search_finished)
+        self._update_actions()
+        self._search.start()
+
+    def _make_search(self, hosts) -> SearchWorker:
+        """Point d'entrée des tests (réseau simulé)."""
+        return SearchWorker(hosts, self)
+
+    def _on_search_found(self, results: list):
+        if self._closed:
+            return
+        answered = [r for r in results if r.idn]
+        if not answered:
+            silent = [f"{r.where} : {r.error}" for r in results if r.link and r.error]
+            self._error("Aucun oscilloscope n'a répondu.\n"
+                        + ("\n".join(silent) + "\n" if silent else "")
+                        + "Vérifiez le câble, l'adresse IP du PC (même sous-réseau que "
+                          "l'oscilloscope), le serveur VXI-11 de l'oscilloscope et le "
+                          "pare-feu du PC (réponses UDP du port 111). L'adresse peut aussi "
+                          "être saisie à la main.")
+            return
+        index = 0
+        if len(answered) > 1:
+            labels = []
+            for r in answered:
+                identity = parse_idn(r.idn)
+                known = self.devices.find_serial(identity.serial)
+                labels.append(f"{known.name if known else identity.label} ({r.where})")
+            index = self._ask_choice(labels)
+            if index is None:
+                return
+        chosen = answered[index]
+        self._set_state("Appareil", chosen.idn)
+        message = self._identified(chosen.idn, chosen)
+        self._status(message or f"Trouvé : {parse_idn(chosen.idn).label} ({chosen.where})",
+                     0 if message else 8000)
+
+    def _on_search_finished(self):
+        self._search = None
+        if not self._closed:
+            self.view.stateLabel.setText("Arrêté")
+            self._update_actions()
 
     def _restore_parameters(self, saved: dict):
         for group, values in saved.items():
@@ -178,10 +400,11 @@ class MainController(QtCore.QObject):
         self._set_state("Déclenchement", mode or "")
         if identity is None:
             self._error(message)
-        elif mode != dpo7000.TRIGGER_NORMAL:
-            self._status(f"Liaison OK : {identity}. Attention : déclenchement en mode {mode}.")
-        else:
-            self._status(f"Liaison OK : {identity}")
+            return
+        note = self._identified(identity)
+        if mode != dpo7000.TRIGGER_NORMAL:
+            note = f"Attention : déclenchement en mode {mode}. {note}"
+        self._status(f"Liaison OK : {identity}. {note}".strip(), 0 if note else 8000)
 
     # ------------------------------------------------------------ surveillance
     @property
@@ -190,7 +413,7 @@ class MainController(QtCore.QObject):
 
     @property
     def busy(self) -> bool:
-        return self._worker is not None or self._snapshot is not None
+        return any(w is not None for w in (self._worker, self._snapshot, self._search))
 
     def toggle_watch(self):
         if self.watching:
@@ -238,7 +461,7 @@ class MainController(QtCore.QObject):
             self._worker.request_snapshot()
             self._status("Capture immédiate demandée...")
             return
-        if self._snapshot is not None:
+        if self._snapshot is not None or self._search is not None:
             return
         watch = self.watch_settings()
         try:
@@ -272,8 +495,13 @@ class MainController(QtCore.QObject):
 
     def _on_connected(self, identity: str):
         self._set_state("Appareil", identity)
+        note = self._identified(identity)
+        if note:
+            self._status(note, 0)
         if self.session is not None:
             self.session.instrument = identity
+            device = self.current_device
+            self.session.device = device.name if device else ""
 
     def _on_armed(self):
         count = len(self.session) if self.session else 0
@@ -332,9 +560,11 @@ class MainController(QtCore.QObject):
         v = self.view
         v.actionWatch.setText("Arrêter" if self.watching else "Démarrer")
         theme.set_action_icon(v.actionWatch, "stop" if self.watching else "play")
-        v.actionWatch.setEnabled(self._snapshot is None)
-        v.actionSnapshot.setEnabled(self._snapshot is None)
+        idle = self._snapshot is None and self._search is None
+        v.actionWatch.setEnabled(idle)
+        v.actionSnapshot.setEnabled(idle)
         v.actionTestLink.setEnabled(not self.busy)
+        v.actionSearch.setEnabled(not self.busy)
         self.params.child("Liaison").setOpts(enabled=not self.busy)
         self.params.child("Image").setOpts(enabled=not self.busy)
 
@@ -401,7 +631,7 @@ class MainController(QtCore.QObject):
 
     def _on_closing(self):
         self._closed = True
-        for worker in (self._worker, self._snapshot):
+        for worker in (self._worker, self._snapshot, self._search):
             if worker is not None:
                 worker.cancel()
                 # un transfert GPIB en cours n'est pas interrompu : au pire, délai VISA

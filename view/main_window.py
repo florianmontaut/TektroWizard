@@ -3,12 +3,15 @@
 Fenêtre principale : vignettes des captures à gauche, image sélectionnée au centre,
 paramètres de liaison et de capture à droite.
 """
+import pathlib
+
 import pyqtgraph.parametertree as ptree
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from qtsocle import theme
 
 THUMBNAIL = QtCore.QSize(160, 100)
+ICONS = pathlib.Path(__file__).resolve().parent.parent / "ressources" / "icons"
 
 
 class ImageView(QtWidgets.QLabel):
@@ -60,6 +63,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._build_panels()
 
     def _build_actions(self):
+        theme.add_icon_dir(ICONS)              # icônes propres (search), sans main.py aussi
         toolbar = self.addToolBar("Outils")
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -74,6 +78,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.actionTestLink = action("Tester la liaison", "link",
                                      "Ouvre la liaison et lit l'identification de l'appareil")
+        self.actionSearch = action("Rechercher", "search",
+                                   "Cherche les oscilloscopes branchés (réseau, GPIB) et "
+                                   "choisit celui qui répond")
         self.actionWatch = action("Démarrer", "play",
                                   "Capture l'écran de l'oscilloscope à chaque déclenchement")
         self.actionSnapshot = action("Capture immédiate", "import",

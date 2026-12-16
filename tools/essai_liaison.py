@@ -7,6 +7,7 @@ envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes
     python tools\\essai_liaison.py                    (adresse 22)
     python tools\\essai_liaison.py --adresse 22 --sortie essai.png
     python tools\\essai_liaison.py --ip 192.168.1.16      (LAN, serveur VXI-11)
+    python tools\\essai_liaison.py --recherche          (oscilloscopes qui répondent)
 
 Étapes : identification, mode de déclenchement, une capture d'écran par contenu
 (EXPort:VIEW relu à l'appareil, dimensions de l'image), réglages des voies et de la base
@@ -21,6 +22,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
+from instrument import discovery                                           # noqa: E402
 from instrument.dpo7000 import (DEFAULT_REMOTE_FILE, DPO7000, CaptureSettings,  # noqa: E402
                                 VIEWS, InstrumentError, image_format_of,
                                 image_size, lan_resource)
@@ -85,17 +87,44 @@ def show_state(scope) -> None:
         print("    toutes les requêtes ont répondu")
 
 
+def search(host: str = "") -> int:
+    """Recherche (diffusion sur chaque carte du PC, plus host s'il est donné)."""
+    print("Cartes du PC :", ", ".join(discovery.local_addresses()) or "aucune")
+    hosts = [host] if host and not host.upper().startswith("TCPIP") else []
+    found = step("Serveurs VXI-11 (portmapper, UDP 111)",
+                 lambda: discovery.discover(hosts=hosts, timeout=2.0)) or []
+    for ip in found:
+        step(f"*IDN? de {ip}", lambda: _idn(DPO7000(resource=lan_resource(ip))))
+    gpib = step("Adresses GPIB (VISA)", discovery.gpib_addresses) or []
+    for address in gpib:
+        step(f"*IDN? de GPIB {address}", lambda: _idn(DPO7000(address)))
+    if not found and not gpib:
+        print("\nAucun appareil : câble, adresse IP du PC (même sous-réseau), serveur "
+              "VXI-11 de l'oscilloscope, pare-feu du PC (réponses UDP du port 111).")
+    return 0
+
+
+def _idn(scope) -> str:
+    with scope:
+        return scope.identify()
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--adresse", type=int, default=22, help="adresse GPIB")
     parser.add_argument("--ip", default="",
                         help="liaison LAN : adresse IP ou ressource TCPIP0::…::INSTR")
+    parser.add_argument("--recherche", action="store_true",
+                        help="cherche les serveurs VXI-11 du réseau et les appareils GPIB, "
+                             "affiche leur identité, puis s'arrête")
     parser.add_argument("--fichier-distant", default=DEFAULT_REMOTE_FILE,
                         help="fichier temporaire sur le disque de l'oscilloscope")
     parser.add_argument("--sortie", default="essai_capture",
                         help="image enregistrée sur ce poste (extension ajoutée)")
     args = parser.parse_args(argv)
+    if args.recherche:
+        return search(args.ip)
 
     try:
         scope = (DPO7000(resource=lan_resource(args.ip)) if args.ip

@@ -20,6 +20,24 @@ déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
   Une acquisition très courte (moins de 20 ms entre l'appui et la fin) peut passer
   inaperçue : la capture immédiate (F5) la rattrape.
 
+## Plusieurs oscilloscopes
+
+- **Liste d'appareils** (Liaison › Oscilloscope) : chaque appareil a un nom, une liaison et
+  son adresse. Le choisir remplit la liaison. « Enregistrer dans la liste » garde la
+  liaison affichée (nom proposé : modèle et numéro de série lus par *Tester la liaison*) ;
+  « Retirer de la liste » l'enlève. Un appareil est reconnu par son **numéro de série** :
+  s'il répond à une autre adresse, la liste est mise à jour (message dans la barre d'état).
+- **Rechercher** : interroge le réseau (serveurs VXI-11 : diffusion sur chaque carte du PC,
+  et adresses déjà connues) et les adresses GPIB, lit l'identité de chaque appareil qui
+  répond et choisit celui-ci (liste à choix s'il y en a plusieurs). En point à point,
+  seul l'oscilloscope branché répond : changer de câble, puis Rechercher.
+  Le pare-feu du PC peut bloquer les réponses (UDP, port 111) : l'adresse saisie à la main
+  reste possible. Essai console : `python tools\essai_liaison.py --recherche`.
+- Chaque appareil a sa propre adresse IP, différente de celle du PC, dans le même
+  sous-réseau (par exemple PC 192.168.1.5, oscilloscopes 192.168.1.3 et 192.168.1.16,
+  masque 255.255.255.0).
+- Le nom de l'appareil est enregistré dans `index.json` de la séance (« nom_appareil »).
+
 ## Lancer
 
 ```
@@ -33,6 +51,7 @@ Avant le premier usage sur l'appareil, l'essai pas à pas de la liaison :
 
 ```
 python tools\essai_liaison.py --adresse 22
+python tools\essai_liaison.py --recherche
 ```
 
 ## Utilisation

@@ -36,6 +36,14 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   lecture des blocs IEEE 488.2.
 - `model/capture_session.py` : dossier daté par séance, une image par fichier, `index.json`.
 - `controller/watcher.py` : `WatchWorker` (QThread) armer / attendre / capturer / réarmer.
+- `model/devices.py` : `Device` (nom, liaison, adresse GPIB / IP, modèle, série),
+  `DeviceList` (par nom, `find_serial`, `unique_name`), `parse_idn` -> `Identity`.
+  Enregistrée dans les réglages (`options["devices"]`).
+- `instrument/discovery.py` : recherche VXI-11 sans dépendance : GETPORT (RPC XDR) au
+  portmapper UDP 111 en diffusion (socket liée à chaque carte du PC, `local_addresses`,
+  sous-réseau supposé /24, et 255.255.255.255) et en direct aux adresses connues ;
+  `gpib_addresses` par `list_resources`. `controller/search.py` : `SearchWorker`
+  (QThread : recherche puis *IDN? de chacun, `Found`).
 - `tools/essai_liaison.py` : essai console pas à pas sur l'appareil réel.
 - `model/` : calcul et données, sans Qt.
 - `view/` : fenêtres, sans logique.
@@ -78,6 +86,15 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   liaison resynchronisée. Sert à numériser les courbes sans lire les textes de l'écran.
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
+- Plusieurs oscilloscopes (16/12/2026 : trois 7054, DPO7054C et TDS 7054 sous Windows 98) :
+  paramètre « Oscilloscope » (liste + `OTHER_DEVICE`), actions « Enregistrer dans la
+  liste » / « Retirer de la liste » (`save_device`, `remove_device`, nom par
+  `_ask_name`), action « Rechercher » (`search_devices`, `_make_search` pour les tests,
+  plusieurs réponses : `_ask_choice`). `_identified(idn, found)` après essai de liaison,
+  connexion ou recherche : appareil reconnu par son numéro de série, choisi, adresse mise
+  à jour si elle a changé ; appareil choisi sans série : série enregistrée ; autre
+  appareil que celui choisi : avertissement. `nom_appareil` dans `index.json`.
+  Recherche non validée sur l'appareil (pare-feu Windows, diffusion par carte).
 
 ## Validé sur l'appareil (tools/essai_liaison.py, 15/12/2026)
 
@@ -105,6 +122,14 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   centrale de la grille (grille trouvée par bord haut + bord bas : essai concluant) ; base
   de temps mal lue (« ms » -> « ns ») et zéros cachés ou rognés au bord : à prendre des
   réglages GPIB.
+
+## TDS 7054 (Windows 98)
+
+- Carte réseau Intel GD82559ER : adresse matérielle perdue (FF-FF-FF-FF-FF-FF, vue par
+  `winipcfg` et `arp -a` du PC) ; réglée par la valeur chaîne `NetworkAddress` =
+  `020000000017` dans `HKLM\System\CurrentControlSet\Services\Class\Net\<carte>`
+  (16/12/2026, ping OK). Adresse IP 192.168.1.3 (PC passé en 192.168.1.5).
+- Commandes de capture (`EXPort`, `FILESystem:READFile`) non essayées sur ce firmware.
 
 ## Non validé sur l'appareil réel
 

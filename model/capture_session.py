@@ -5,7 +5,8 @@ Enregistrement des captures d'une séance de surveillance (sans Qt).
     <dossier des captures>/2026-12-15_143012/
         0001_14h30m17.482s.png
         0002_14h31m02.118s.png
-        index.json          appareil, réglages, liste des images (réécrit à chaque image)
+        index.json          appareil (identité, nom dans la liste), réglages, liste des
+                            images (réécrit à chaque image)
 
 Chaque image est écrite dès son arrivée : rien n'est perdu si l'application s'arrête.
 Le dossier de la séance n'est créé qu'à la première image.
@@ -27,11 +28,12 @@ class SessionError(Exception):
 class CaptureSession:
 
     def __init__(self, root, instrument: str = "", capture_settings: dict | None = None,
-                 started: datetime.datetime | None = None):
+                 started: datetime.datetime | None = None, device: str = ""):
         self.root = pathlib.Path(root)
         self.started = started or datetime.datetime.now()
         self.folder = self.root / f"{self.started:%Y-%m-%d_%H%M%S}"
         self.instrument = instrument
+        self.device = device            # nom dans la liste d'appareils ("" : hors liste)
         self.capture_settings = dict(capture_settings or {})
         self.captures: list[dict] = []
 
@@ -62,6 +64,7 @@ class CaptureSession:
                 "application": "TektroWizard",
                 "debut": self.started.isoformat(timespec="seconds"),
                 "appareil": self.instrument,
+                "nom_appareil": self.device,
                 "reglages": self.capture_settings,
                 "captures": self.captures,
             })

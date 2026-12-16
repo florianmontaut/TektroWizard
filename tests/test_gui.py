@@ -178,3 +178,133 @@ def test_adresse_selon_la_liaison(tmp_path):
         assert not link.child("Adresse IP").opts["visible"]
     finally:
         dispose(ctrl)
+
+
+# ---------------------------------------------------------------- liste d'appareils
+DPO_IDN = "TEKTRONIX,DPO7054C,C300772,CF:91.1CT FV:10.5.3 Build 1"
+TDS_IDN = "TEKTRONIX,TDS7054,B010203,CF:91.1CT FV:1.2.3"
+
+
+def fake_search(ctrl, results):
+    """Recherche sans réseau : résultats donnés (liste de Found)."""
+    from controller.search import SearchWorker
+    by_host = {r.host or r.address: r.idn for r in results}
+
+    class Scope:
+        def __init__(self, idn):
+            self.idn = idn
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+        def identify(self):
+            return self.idn
+
+    ctrl._make_search = lambda hosts: SearchWorker(
+        hosts, ctrl,
+        discover=lambda hosts, timeout, cancel: [r.host for r in results if r.host],
+        gpib_addresses=lambda: [r.address for r in results if not r.host],
+        opener=lambda link, address, host: Scope(by_host[host or address]))
+
+
+def test_enregistrer_un_appareil(tmp_path):
+    from instrument import dpo7000
+    ctrl = make_controller(tmp_path)
+    link = ctrl.params.child("Liaison")
+    ctrl.test_link()                                   # simulation
+    ctrl._ask_name = lambda default: "Banc 1"
+    ctrl.save_device()
+    assert link["Oscilloscope"] == "Banc 1"
+    assert ctrl.devices.get("Banc 1").link == dpo7000.LINK_SIMULATION
+    dispose(ctrl)
+    ctrl = make_controller(tmp_path)                   # relu des réglages
+    assert ctrl.devices.names() == ["Banc 1"]
+    assert ctrl.params.child("Liaison")["Oscilloscope"] == "Banc 1"
+    ctrl.remove_device()
+    assert ctrl.devices.names() == []
+    assert ctrl.params.child("Liaison")["Oscilloscope"] == "(autre)"
+    dispose(ctrl)
+
+
+def test_choix_d_un_appareil_remplit_la_liaison(tmp_path):
+    from instrument import dpo7000
+    from model.devices import Device
+    ctrl = make_controller(tmp_path)
+    ctrl.devices.put(Device("DPO", dpo7000.LINK_LAN, host="192.168.1.16",
+                            model="DPO7054C", serial="C300772"))
+    ctrl.devices.put(Device("TDS", dpo7000.LINK_GPIB, address=7))
+    ctrl._refresh_devices()
+    link = ctrl.params.child("Liaison")
+    link["Oscilloscope"] = "DPO"
+    assert (link["Type"], link["Adresse IP"]) == (dpo7000.LINK_LAN, "192.168.1.16")
+    assert link["Appareil"] == "DPO7054C C300772"
+    link["Oscilloscope"] = "TDS"
+    assert (link["Type"], link["Adresse GPIB"]) == (dpo7000.LINK_GPIB, 7)
+    dispose(ctrl)
+
+
+def test_recherche_reconnait_et_met_a_jour(tmp_path):
+    from controller.search import Found
+    from instrument import dpo7000
+    from model.devices import Device
+    ctrl = make_controller(tmp_path)
+    ctrl.devices.put(Device("DPO", dpo7000.LINK_LAN, host="192.168.1.16",
+                            model="DPO7054C", serial="C300772"))
+    ctrl._refresh_devices()
+    # le DPO a changé d'adresse : reconnu par son numéro de série
+    fake_search(ctrl, [Found(dpo7000.LINK_LAN, host="192.168.1.30", idn=DPO_IDN)])
+    ctrl.search_devices()
+    assert ctrl.busy and not ctrl.view.actionWatch.isEnabled()
+    wait_for(lambda: ctrl._search is None)
+    link = ctrl.params.child("Liaison")
+    assert link["Oscilloscope"] == "DPO" and link["Adresse IP"] == "192.168.1.30"
+    assert ctrl.devices.get("DPO").host == "192.168.1.30"
+    assert "mise à jour" in ctrl.view.statusBar().currentMessage()
+    assert ctrl.errors == []
+    dispose(ctrl)
+
+
+def test_recherche_plusieurs_et_inconnu(tmp_path):
+    from controller.search import Found
+    from instrument import dpo7000
+    ctrl = make_controller(tmp_path)
+    fake_search(ctrl, [Found(dpo7000.LINK_LAN, host="192.168.1.3", idn=TDS_IDN),
+                       Found(dpo7000.LINK_GPIB, address=22, idn=DPO_IDN)])
+    asked = []
+    ctrl._ask_choice = lambda labels: asked.append(labels) or 0
+    ctrl.search_devices()
+    wait_for(lambda: ctrl._search is None)
+    assert asked == [["TDS7054 B010203 (LAN 192.168.1.3)", "DPO7054C C300772 (GPIB 22)"]]
+    link = ctrl.params.child("Liaison")
+    assert link["Oscilloscope"] == "(autre)"
+    assert (link["Type"], link["Adresse IP"]) == (dpo7000.LINK_LAN, "192.168.1.3")
+    assert "Enregistrer" in ctrl.view.statusBar().currentMessage()
+    ctrl._ask_name = lambda default: default           # nom proposé : modèle + série
+    ctrl.save_device()
+    device = ctrl.devices.get("TDS7054 B010203")
+    assert (device.host, device.serial) == ("192.168.1.3", "B010203")
+    dispose(ctrl)
+
+
+def test_recherche_sans_reponse(tmp_path):
+    ctrl = make_controller(tmp_path)
+    fake_search(ctrl, [])
+    ctrl.search_devices()
+    wait_for(lambda: ctrl._search is None)
+    assert "Aucun oscilloscope" in ctrl.errors[0]
+    dispose(ctrl)
+
+
+def test_nom_d_appareil_dans_la_seance(tmp_path):
+    ctrl = make_controller(tmp_path)
+    ctrl.test_link()
+    ctrl._ask_name = lambda default: "Banc 1"
+    ctrl.save_device()
+    ctrl.capture_now()
+    wait_for(lambda: ctrl._snapshot is None)
+    index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
+    assert index["nom_appareil"] == "Banc 1"
+    dispose(ctrl)
