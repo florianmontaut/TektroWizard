@@ -160,3 +160,21 @@ def test_capture_immediate_pendant_la_surveillance(tmp_path):
     index = json.loads((ctrl.session.folder / "index.json").read_text(encoding="utf-8"))
     assert index["captures"][0]["origine"] == "manuelle"
     dispose(ctrl)
+
+
+def test_adresse_selon_la_liaison(tmp_path):
+    from instrument import dpo7000
+    ctrl = make_controller(tmp_path)
+    try:
+        link = ctrl.params.child("Liaison")
+        link["Type"] = dpo7000.LINK_LAN
+        assert link.child("Adresse IP").opts["visible"]
+        assert not link.child("Adresse GPIB").opts["visible"]
+        link["Adresse IP"] = "10.0.0.5"
+        watch = ctrl.watch_settings()
+        assert (watch.link, watch.host) == (dpo7000.LINK_LAN, "10.0.0.5")
+        link["Type"] = dpo7000.LINK_GPIB
+        assert link.child("Adresse GPIB").opts["visible"]
+        assert not link.child("Adresse IP").opts["visible"]
+    finally:
+        dispose(ctrl)

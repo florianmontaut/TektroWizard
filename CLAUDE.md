@@ -14,7 +14,12 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 
 - Python 3.11, PyQt6, pyqtgraph, PyVISA, pytest (`requirements.txt`).
 - Matériel : Keysight IO Libraries + adaptateur 82357B, oscilloscope en Talk/Listen à
-  l'adresse 22 (`GPIB0::22::INSTR`).
+  l'adresse 22 (`GPIB0::22::INSTR`). Ou LAN point à point (Keysight Connection Expert
+  2025, 16/12/2026) : `TCPIP0::192.168.1.162::inst0::INSTR` (serveur VXI-11 de
+  l'oscilloscope), `LINK_LAN`, `lan_resource(ip)` (ressource complète gardée, espace
+  refusé), `DPO7000(resource=…)`, paramètre « Adresse IP » (`WatchSettings.host`),
+  adresse GPIB / IP montrée selon le type (`_link_changed`), `essai_liaison.py --ip`.
+  Mêmes commandes, `clear()` et retour en local (GTL) compris. Non validé sur l'appareil.
 - Même forme de pilote que RLCmeter (`instrument/hp4194a.py`) : appareil réel, simulé,
   `open_instrument(liaison, adresse)`. La partie VISA générique est candidate à une
   remontée dans qtsocle quand elle aura tourné sur les deux appareils.

@@ -1,6 +1,6 @@
 # TektroWizard
 
-Récupère les captures d'écran d'un oscilloscope **Tektronix DPO7054C** (GPIB) à chaque
+Récupère les captures d'écran d'un oscilloscope **Tektronix DPO7054C** (GPIB ou LAN) à chaque
 déclenchement : l'oscilloscope est armé en acquisition unique, l'application attend le
 déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
 
@@ -8,6 +8,10 @@ déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
 
 - Interface USB-GPIB Keysight 82357B, Keysight IO Libraries (implémentation VISA).
 - Oscilloscope : GPIB en « Talk/Listen », adresse 22 (réglable dans l'application).
+- Ou liaison **LAN** (Ethernet, par exemple en point à point) : Liaison › Type
+  « LAN (VXI-11) », Adresse IP de l'oscilloscope (celle de Keysight Connection Expert,
+  192.168.1.162 par défaut), ou la ressource complète `TCPIP0::<ip>::inst0::INSTR`.
+  Mêmes fonctions qu'en GPIB. Essai console : `python tools\essai_liaison.py --ip <ip>`.
 - Déclenchement en mode **NORMAL** : en AUTO, chaque balayage automatique donnerait une
   image (l'application refuse de démarrer, sauf si « Forcer le mode NORMAL » est coché).
 - Oscilloscope en mode **Single** au démarrage : l'application ne le réarme pas. Elle

@@ -1,11 +1,12 @@
 # tools/essai_liaison.py
 """
-Essai pas à pas de la liaison GPIB avec le DPO7054C, sans interface : à lancer une fois
+Essai pas à pas de la liaison GPIB ou LAN avec le DPO7054C, sans interface : à lancer une fois
 l'oscilloscope branché, avant d'utiliser l'application. Chaque étape affiche ce qu'elle
 envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes.
 
     python tools\\essai_liaison.py                    (adresse 22)
     python tools\\essai_liaison.py --adresse 22 --sortie essai.png
+    python tools\\essai_liaison.py --ip 192.168.1.162      (LAN, serveur VXI-11)
 
 Étapes : identification, mode de déclenchement, une capture d'écran par contenu
 (EXPort:VIEW relu à l'appareil, dimensions de l'image), réglages des voies et de la base
@@ -22,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from instrument.dpo7000 import (DEFAULT_REMOTE_FILE, DPO7000, CaptureSettings,  # noqa: E402
                                 VIEWS, InstrumentError, image_format_of,
-                                image_size)
+                                image_size, lan_resource)
 
 
 def step(title, action):
@@ -87,14 +88,21 @@ def show_state(scope) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--adresse", type=int, default=22)
+    parser.add_argument("--adresse", type=int, default=22, help="adresse GPIB")
+    parser.add_argument("--ip", default="",
+                        help="liaison LAN : adresse IP ou ressource TCPIP0::…::INSTR")
     parser.add_argument("--fichier-distant", default=DEFAULT_REMOTE_FILE,
                         help="fichier temporaire sur le disque de l'oscilloscope")
     parser.add_argument("--sortie", default="essai_capture",
                         help="image enregistrée sur ce poste (extension ajoutée)")
     args = parser.parse_args(argv)
 
-    scope = DPO7000(args.adresse)
+    try:
+        scope = (DPO7000(resource=lan_resource(args.ip)) if args.ip
+                 else DPO7000(args.adresse))
+    except InstrumentError as error:
+        print(f"ÉCHEC : {error}")
+        return 1
     print(f"Ouverture de {scope.resource}")
     try:
         scope.open()

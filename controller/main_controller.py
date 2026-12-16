@@ -73,6 +73,9 @@ class MainController(QtCore.QObject):
                      value=dpo7000.LINK_SIMULATION),
                 dict(name="Adresse GPIB", type="int", value=dpo7000.DEFAULT_ADDRESS,
                      limits=(0, 30)),
+                dict(name="Adresse IP", type="str", value=dpo7000.DEFAULT_HOST,
+                     tip="Liaison LAN : adresse de l'oscilloscope (Keysight Connection "
+                         "Expert), ou ressource VISA complète TCPIP0::…::INSTR"),
                 dict(name="Appareil", type="str", value="", readonly=True),
             ]),
             dict(name="Image", type="group", children=[
@@ -102,7 +105,17 @@ class MainController(QtCore.QObject):
             ]),
         ])
         self._restore_parameters(self.options.get("parameters", {}))
+        link = self.params.child("Liaison")
+        link.child("Type").sigValueChanged.connect(self._link_changed)
+        self._link_changed()
         self.view.parameters.setParameters(self.params, showTop=False)
+
+    def _link_changed(self, *_):
+        """Adresse GPIB ou adresse IP selon le type de liaison."""
+        link = self.params.child("Liaison")
+        kind = link["Type"]
+        link.child("Adresse GPIB").setOpts(visible=kind == dpo7000.LINK_GPIB)
+        link.child("Adresse IP").setOpts(visible=kind == dpo7000.LINK_LAN)
 
     def _restore_parameters(self, saved: dict):
         for group, values in saved.items():
@@ -138,6 +151,7 @@ class MainController(QtCore.QObject):
     def watch_settings(self) -> WatchSettings:
         link, watch = self.params.child("Liaison"), self.params.child("Surveillance")
         return WatchSettings(link=link["Type"], address=link["Adresse GPIB"],
+                             host=link["Adresse IP"],
                              capture=self.capture_settings(),
                              settle=watch["Délai avant capture"],
                              min_interval=watch["Intervalle minimal"],
@@ -151,7 +165,8 @@ class MainController(QtCore.QObject):
         link = self.params.child("Liaison")
         QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.CursorShape.WaitCursor)
         try:
-            with open_instrument(link["Type"], link["Adresse GPIB"]) as scope:
+            with open_instrument(link["Type"], link["Adresse GPIB"],
+                                 link["Adresse IP"]) as scope:
                 identity = scope.identify()
                 mode = scope.trigger_mode()
         except InstrumentError as error:

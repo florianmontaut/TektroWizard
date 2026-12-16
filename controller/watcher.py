@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 from PyQt6 import QtCore
 
-from instrument.dpo7000 import (TRIGGER_NORMAL, CaptureSettings, Cancelled,
+from instrument.dpo7000 import (DEFAULT_HOST, TRIGGER_NORMAL, CaptureSettings, Cancelled,
                                 InstrumentError, open_instrument, sleep, wait_until)
 
 
@@ -40,6 +40,7 @@ class WatchSettings:
     max_count: int = 0          # nombre d'images avant arrêt (0 : sans limite)
     force_normal: bool = False  # passe le déclenchement en NORMAL s'il est en AUTO
     read_state: bool = True     # réglages de l'oscilloscope lus à chaque capture
+    host: str = DEFAULT_HOST    # adresse IP (liaison LAN)
 
 
 REARM_PERIOD = 0.02          # mode Single : interrogation pendant l'attente du réarmement (s)
@@ -81,8 +82,8 @@ class WatchWorker(QtCore.QThread):
         self.count = 0
         try:
             self.settings.capture.validate()
-            instrument = self._instrument or open_instrument(self.settings.link,
-                                                             self.settings.address)
+            instrument = self._instrument or open_instrument(
+                self.settings.link, self.settings.address, self.settings.host)
             with instrument:
                 self.connected.emit(instrument.identify())
                 if self.snapshot_only:

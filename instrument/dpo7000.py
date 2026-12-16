@@ -46,8 +46,26 @@ EXTENSIONS = {"PNG": ".png", "JPEG": ".jpg", "BMP": ".bmp"}
 
 LINK_SIMULATION = "Simulation"
 LINK_GPIB = "GPIB"
-LINKS = (LINK_SIMULATION, LINK_GPIB)
+LINK_LAN = "LAN (VXI-11)"
+LINKS = (LINK_SIMULATION, LINK_GPIB, LINK_LAN)
 DEFAULT_ADDRESS = 22
+DEFAULT_HOST = "192.168.1.162"      # liaison Ethernet point à point du poste de mesure
+
+
+def lan_resource(host: str) -> str:
+    """
+    Ressource VISA LAN (VXI-11, comme Keysight Connection Expert) : « 192.168.1.162 »
+    -> « TCPIP0::192.168.1.162::inst0::INSTR » ; une ressource complète (« TCPIP… »)
+    est gardée telle quelle.
+    """
+    text = (host or "").strip()
+    if not text:
+        raise InstrumentError("Adresse IP de l'oscilloscope non renseignée.")
+    if any(c.isspace() for c in text):
+        raise InstrumentError(f"Adresse IP « {text} » : espace en trop ?")
+    if text.upper().startswith("TCPIP"):
+        return text
+    return f"TCPIP0::{text}::inst0::INSTR"
 
 # fichier écrit puis effacé sur le disque de l'oscillo (extension ajoutée selon le format)
 DEFAULT_REMOTE_FILE = "C:/Temp/TektroWizard"
@@ -318,14 +336,19 @@ def read_state(query) -> dict:
 
 # --------------------------------------------------------------------------- appareil réel
 class DPO7000:
-    """DPO7054C via VISA (Keysight IO Libraries, interface 82357B)."""
+    """
+    DPO7054C via VISA (Keysight IO Libraries) : GPIB (interface 82357B) ou LAN (serveur
+    VXI-11 de l'oscilloscope, ressource TCPIP0::<ip>::inst0::INSTR). Mêmes commandes.
+    """
 
     TIMEOUT_MS = 20000          # le transfert d'une image prend de l'ordre d'une seconde
     STATE_TIMEOUT_MS = 2000     # réglages : une requête inconnue reste sans réponse
     CHUNK_SIZE = 1024 * 1024
 
-    def __init__(self, address: int = DEFAULT_ADDRESS, board: int = 0):
-        self.resource = f"GPIB{board}::{int(address)}::INSTR"
+    def __init__(self, address: int = DEFAULT_ADDRESS, board: int = 0,
+                 resource: str | None = None):
+        """resource : ressource VISA complète (LAN) ; sinon GPIB<board>::<address>."""
+        self.resource = resource or f"GPIB{board}::{int(address)}::INSTR"
         self._rm = None
         self._inst = None
         self._saved_state = None
@@ -347,7 +370,11 @@ class DPO7000:
             self._inst.clear()                # vide une réponse restée en attente
         except Exception as error:
             self.close()
-            raise InstrumentError(f"Ouverture de {self.resource} impossible : {error}") \
+            hint = ""
+            if self.resource.upper().startswith("TCPIP"):
+                hint = ("\nVérifiez l'adresse IP (Keysight Connection Expert), le câble "
+                        "Ethernet et que le serveur VXI-11 de l'oscilloscope est actif.")
+            raise InstrumentError(f"Ouverture de {self.resource} impossible : {error}{hint}") \
                 from error
 
     def close(self) -> None:
@@ -642,10 +669,12 @@ def simulated_png(width: int, height: int, periods: float, phase: float,
             + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
-def open_instrument(link: str, address: int = DEFAULT_ADDRESS):
+def open_instrument(link: str, address: int = DEFAULT_ADDRESS, host: str = DEFAULT_HOST):
     """Oscilloscope (non encore ouvert) pour le type de liaison choisi."""
     if link == LINK_SIMULATION:
         return SimulatedScope()
     if link == LINK_GPIB:
         return DPO7000(address)
+    if link == LINK_LAN:
+        return DPO7000(resource=lan_resource(host))
     raise InstrumentError(f"Type de liaison inconnu : {link}")
