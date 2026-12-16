@@ -10,7 +10,7 @@ déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
 - Oscilloscope : GPIB en « Talk/Listen », adresse 22 (réglable dans l'application).
 - Ou liaison **LAN** (Ethernet, par exemple en point à point) : Liaison › Type
   « LAN (VXI-11) », Adresse IP de l'oscilloscope (celle de Keysight Connection Expert,
-  192.168.1.162 par défaut), ou la ressource complète `TCPIP0::<ip>::inst0::INSTR`.
+  192.168.1.16 par défaut), ou la ressource complète `TCPIP0::<ip>::inst0::INSTR`.
   Mêmes fonctions qu'en GPIB. Essai console : `python tools\essai_liaison.py --ip <ip>`.
 - Déclenchement en mode **NORMAL** : en AUTO, chaque balayage automatique donnerait une
   image (l'application refuse de démarrer, sauf si « Forcer le mode NORMAL » est coché).

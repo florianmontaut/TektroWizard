@@ -6,7 +6,7 @@ envoie et ce qu'elle reçoit ; une étape en échec n'empêche pas les suivantes
 
     python tools\\essai_liaison.py                    (adresse 22)
     python tools\\essai_liaison.py --adresse 22 --sortie essai.png
-    python tools\\essai_liaison.py --ip 192.168.1.162      (LAN, serveur VXI-11)
+    python tools\\essai_liaison.py --ip 192.168.1.16      (LAN, serveur VXI-11)
 
 Étapes : identification, mode de déclenchement, une capture d'écran par contenu
 (EXPort:VIEW relu à l'appareil, dimensions de l'image), réglages des voies et de la base

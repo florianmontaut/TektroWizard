@@ -257,13 +257,13 @@ def test_zoom_releve_sur_l_appareil():
 
 
 def test_liaison_lan():
-    assert dpo7000.lan_resource("192.168.1.162") == "TCPIP0::192.168.1.162::inst0::INSTR"
-    assert dpo7000.lan_resource(" 192.168.1.162 ") == "TCPIP0::192.168.1.162::inst0::INSTR"
-    full = "TCPIP0::192.168.1.162::inst0::INSTR"
+    assert dpo7000.lan_resource("192.168.1.16") == "TCPIP0::192.168.1.16::inst0::INSTR"
+    assert dpo7000.lan_resource(" 192.168.1.16 ") == "TCPIP0::192.168.1.16::inst0::INSTR"
+    full = "TCPIP0::192.168.1.16::inst0::INSTR"
     assert dpo7000.lan_resource(full) == full
     for bad in ("", "  ", "192.168.1.16 2", "TCPIP0::192.168.1.16 2::inst0::INSTR"):
         with pytest.raises(dpo7000.InstrumentError):
             dpo7000.lan_resource(bad)
-    scope = dpo7000.open_instrument(dpo7000.LINK_LAN, host="192.168.1.162")
+    scope = dpo7000.open_instrument(dpo7000.LINK_LAN, host="192.168.1.16")
     assert isinstance(scope, DPO7000) and scope.resource == full
     assert dpo7000.open_instrument(dpo7000.LINK_GPIB, 22).resource == "GPIB0::22::INSTR"

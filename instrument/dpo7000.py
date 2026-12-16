@@ -49,13 +49,13 @@ LINK_GPIB = "GPIB"
 LINK_LAN = "LAN (VXI-11)"
 LINKS = (LINK_SIMULATION, LINK_GPIB, LINK_LAN)
 DEFAULT_ADDRESS = 22
-DEFAULT_HOST = "192.168.1.162"      # liaison Ethernet point à point du poste de mesure
+DEFAULT_HOST = "192.168.1.16"      # liaison Ethernet point à point du poste de mesure
 
 
 def lan_resource(host: str) -> str:
     """
-    Ressource VISA LAN (VXI-11, comme Keysight Connection Expert) : « 192.168.1.162 »
-    -> « TCPIP0::192.168.1.162::inst0::INSTR » ; une ressource complète (« TCPIP… »)
+    Ressource VISA LAN (VXI-11, comme Keysight Connection Expert) : « 192.168.1.16 »
+    -> « TCPIP0::192.168.1.16::inst0::INSTR » ; une ressource complète (« TCPIP… »)
     est gardée telle quelle.
     """
     text = (host or "").strip()
