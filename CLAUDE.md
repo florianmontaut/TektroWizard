@@ -85,7 +85,8 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `REARM_PERIOD` (20 ms). Demande de l'utilisateur : l'utilitaire réarmait un oscilloscope
   réglé en Single. Case « Mode Single (ne jamais réarmer) » (`WatchSettings.follow_single`) :
   suivi imposé quel que soit l'état au démarrage. Signal `mode_found(suivi, imposé)` ->
-  ligne « Armement » (état, `STATE_PARAMS`) et message de 30 s. Non validé sur l'appareil.
+  ligne « Armement » (état, `STATE_PARAMS`) et message de 30 s. Validé sur le TDS 7054
+  (18/12/2026).
 - Capture : `EXPort` vers un fichier du disque de l'oscilloscope, `FILESystem:READFile`,
   puis `FILESystem:DELEte`. Une image sans sa fin de fichier est refusée (et la sortie de
   l'appareil vidée) plutôt qu'enregistrée.
@@ -216,7 +217,8 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   (`:ACQUIRE:STOPAFTER SEQUENCE`, `:ACQUIRE:STATE 0` après le déclenchement, `1` armé ;
   `:ACQUIRE:MODE SAMPLE`) et la surveillance simulée avec ces réponses n'écrit rien :
   cause probable, Single pressé après « Démarrer » (mode lu une seule fois). Ajout de la
-  case « Mode Single » et de la ligne « Armement » ; à revalider.
+  case « Mode Single » et de la ligne « Armement » : mode Single validé sur le TDS par
+  l'utilisateur (18/12/2026). Application entièrement validée sur le TDS.
 - Explorateur de fichiers distant prévu (lecture seule, rapatriement) : sur le TDS, pas
   de `CWD` et `DIR?` limité à la racine : l'utilisateur saisit lui-même le chemin du
   dossier (ou du fichier) à rapatrier (décision du 17/12/2026).
