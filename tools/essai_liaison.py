@@ -70,6 +70,7 @@ def capture_views(scope, args) -> None:
                                scope._query("EXPort:VIEW?")
                                if scope.capture_method == METHOD_EXPORT else "-"))
         print(f"    méthode de capture : {scope.capture_method}")
+        show_timings(scope)
         if result:
             data, view_back = result
             kind = image_format_of(data) or settings.image_format
@@ -78,9 +79,27 @@ def capture_views(scope, args) -> None:
             print(f"    relu : VIEW={view_back}")
             print(f"    {describe(data)} -> {path.resolve()}")
         if scope.capture_method == METHOD_HARDCOPY:
-            print("    HARDCopy : écran entier quel que soit le contenu demandé, "
-                  "une seule image")
+            print("    HARDCopy : écran entier quel que soit le contenu demandé")
+            # deuxième image : durée d'une capture courante (sans choix de méthode ni
+            # relevé des réglages d'impression, faits à la première)
+            again = step("Capture n°2 (HARDCopy, durée d'une capture courante)",
+                         lambda: scope.screenshot(settings))
+            show_timings(scope)
+            if again:
+                path = pathlib.Path(f"{args.sortie}_2.png")
+                path.write_bytes(again)
+                print(f"    {describe(again)} -> {path.resolve()}")
             break
+
+
+def show_timings(scope) -> None:
+    """Détail de la dernière capture : durée de chaque étape."""
+    timings = getattr(scope, "timings", [])
+    if not timings:
+        return
+    print(f"    détail ({sum(t for _, t in timings):.2f} s au total) :")
+    for label, seconds in timings:
+        print(f"      {seconds:6.3f} s  {label}")
 
 
 def show_state(scope) -> None:

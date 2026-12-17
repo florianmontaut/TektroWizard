@@ -387,6 +387,8 @@ class DPO7000:
         self.unsupported: set[str] = set()      # requêtes restées sans réponse
         self.capture_method: str | None = None  # METHOD_EXPORT / METHOD_HARDCOPY
         self._hardcopy_saved = None             # (port, nom de fichier) d'origine
+        self.timings: list[tuple[str, float]] = []  # étapes de la dernière capture (s)
+        self._mark_time = 0.0
 
     # -- liaison
     def open(self) -> None:
@@ -561,8 +563,11 @@ class DPO7000:
         entier en PNG, quels que soient les réglages. Méthode choisie à la première image.
         """
         settings.validate()
+        self.timings = []
+        self._mark_time = time.monotonic()
         if self.capture_method is None:
             self.capture_method = self._detect_method(settings)
+            self._mark(f"choix de la méthode ({self.capture_method})")
         if self.capture_method == METHOD_HARDCOPY:
             return self._hardcopy(settings)
         path = settings.remote_path
@@ -573,8 +578,16 @@ class DPO7000:
                         f'EXPort:FILEName "{path}"',
                         "EXPort STARt"):
             self._write(command)
+        self._mark("EXPort (réglages, STARt)")
         self._query("*OPC?")                  # attend que le fichier soit écrit
+        self._mark("*OPC?")
         return self._fetch(path)
+
+    def _mark(self, label: str) -> None:
+        """Durée de l'étape terminée (timings : détail de la dernière capture)."""
+        now = time.monotonic()
+        self.timings.append((label, now - self._mark_time))
+        self._mark_time = now
 
     def _make_folder(self, path: str) -> None:
         folder = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -605,16 +618,19 @@ class DPO7000:
             if timeout_ms is not None:
                 self._inst.timeout = timeout_ms
             data = parse_block(self._read_raw())
-        except InstrumentError:
+        except InstrumentError as error:
+            self._mark(f"READFile sans réponse ({str(error)[:60]})")
             self._flush()
             raise
         finally:
             self._inst.timeout = previous
+        self._mark(f"READFile ({len(data)} octets)")
         if not image_complete(data):
             self._flush()
             raise InstrumentError(f"Image reçue incomplète ou illisible ({len(data)} "
                                   f"octets, début : {data[:16]!r}).")
         self._write(f'FILESystem:DELEte "{path}"')
+        self._mark("effacement du fichier")
         return data
 
     def _hardcopy(self, settings: CaptureSettings) -> bytes:
@@ -629,17 +645,22 @@ class DPO7000:
         if self._hardcopy_saved is None:
             self._hardcopy_saved = (self._optional_query("HARDCopy:PORT?"),
                                     self._optional_query("HARDCopy:FILEName?"))
+            self._mark("réglages d'impression relevés")
         self._make_folder(path)
         self._write(f'FILESystem:DELEte "{path}"')
         self._write("*CLS")                   # fichier absent : erreur effacée
+        self._mark("dossier, effacement préalable")
         for command in ("HARDCopy:PORT FILE", f'HARDCopy:FILEName "{path}"',
                         "HARDCopy STARt"):
             self._write(command)
+        self._mark("HARDCopy PORT, FILEName, STARt")
         self._query("*OPC?")
+        self._mark("*OPC?")
         # *OPC? répond avant la fin de l'écriture (essai du 17/12/2026 : fichier créé à
         # 12:48:41, modifié à 12:48:42, READFile parti trop tôt resté sans réponse) :
         # lecture répétée, délai court, jusqu'à ce que le fichier soit là et complet
         time.sleep(self.HARDCOPY_FIRST_WAIT)
+        self._mark("attente avant la première lecture")
         end = time.monotonic() + self.HARDCOPY_MAX_WAIT
         while True:
             try:
@@ -651,6 +672,7 @@ class DPO7000:
                         f"Image HARDCopy non lue après {self.HARDCOPY_MAX_WAIT:.0f} s "
                         f"({path}) : {error}") from error
                 time.sleep(self.HARDCOPY_RETRY)
+                self._mark("*CLS, attente avant relecture")
 
     def restore_hardcopy(self) -> None:
         """Port et nom de fichier d'impression rétablis tels qu'avant la première image."""
