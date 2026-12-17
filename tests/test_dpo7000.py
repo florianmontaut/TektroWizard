@@ -47,6 +47,7 @@ class FakeResource:
 def scope_with(resource):
     scope = DPO7000(22)
     scope._inst = resource
+    scope.HARDCOPY_FIRST_WAIT = scope.HARDCOPY_RETRY = 0.0      # essais rapides
     return scope
 
 
@@ -305,16 +306,20 @@ def test_requetes_des_anciens_firmwares():
 class FakeTDS(FakeResource):
     """
     TDS 7054 (FV 2.1.0) : EXPort inconnu (*ESR? = 32), réponses avec en-tête, HARDCopy
-    vers un fichier ; un fichier existant n'est pas remplacé par HARDCopy STARt.
+    vers un fichier, écrit après la réponse à *OPC? : le fichier n'apparaît qu'après
+    « late » lectures (sans réponse d'ici là, ou l'ancien fichier s'il en reste un).
     """
 
-    def __init__(self):
+    def __init__(self, late=0):
         super().__init__({"HARDCOPY:PORT?": ":HARDCOPY:PORT PRINTER",
                           "HARDCOPY:FILENAME?": ':HARDCOPY:FILENAME "C:/hardcopy.png"'})
         self.files = {}
         self.esr = 0
         self.name = None
         self.reading = None
+        self.late = late
+        self.writing = None             # (nom, image) en cours d'écriture
+        self.reads = 0
 
     def write(self, command):
         super().write(command)
@@ -325,7 +330,10 @@ class FakeTDS(FakeResource):
         elif command.startswith("HARDCopy:FILEName"):
             self.name = command.split('"')[1]
         elif command == "HARDCopy STARt":
-            self.files.setdefault(self.name, simulated_png(64, 48, 2.0, 0.5))
+            self.writing = (self.name, simulated_png(64, 48, 2.0, 0.5))
+            self.reads = 0
+            if not self.late:
+                self._written()
         elif command.startswith("FILESystem:DELEte"):
             if self.files.pop(command.split('"')[1], None) is None:
                 self.esr |= 16
@@ -339,7 +347,15 @@ class FakeTDS(FakeResource):
             return f"*ESR {esr}\n"
         return super().query(command)
 
+    def _written(self):
+        name, data = self.writing
+        self.files[name] = data
+        self.writing = None
+
     def read_raw(self):
+        self.reads += 1
+        if self.writing and self.reads > self.late:
+            self._written()
         if self.reading not in self.files:
             raise TimeoutError("VI_ERROR_TMO")
         return self.files[self.reading]
@@ -370,9 +386,26 @@ def test_capture_par_hardcopy():
     assert sent[-2:] == ["HARDCopy:PORT PRINTER", 'HARDCopy:FILEName "C:/hardcopy.png"']
 
 
+def test_hardcopy_ecrit_apres_opc():
+    """*OPC? répond avant la fin de l'écriture : lecture répétée jusqu'au fichier."""
+    resource = FakeTDS(late=3)
+    data = scope_with(resource).screenshot(CaptureSettings(remote_file="C:/Temp/tw"))
+    assert image_size(data) == (64, 48) and resource.files == {}
+    assert resource.sent.count('FILESystem:READFile "C:/Temp/tw.png"') == 4
+    assert resource.timeout == 20000                         # délai rétabli
+
+
+def test_hardcopy_jamais_ecrit():
+    resource = FakeTDS(late=10 ** 6)
+    scope = scope_with(resource)
+    scope.HARDCOPY_MAX_WAIT = 0.05
+    with pytest.raises(InstrumentError, match="HARDCopy non lue"):
+        scope.screenshot(CaptureSettings())
+
+
 def test_hardcopy_ne_relit_pas_une_ancienne_image():
-    """Un fichier resté sur le disque n'est pas remplacé par HARDCopy : effacé avant."""
-    resource = FakeTDS()
+    """Fichier d'une capture précédente resté sur le disque : effacé avant l'impression."""
+    resource = FakeTDS(late=2)
     old = simulated_png(10, 10, 1.0, 0.0)
     resource.files["C:/Temp/tw.png"] = old
     data = scope_with(resource).screenshot(CaptureSettings(remote_file="C:/Temp/tw"))
@@ -395,3 +428,26 @@ def test_export_garde_sur_un_dpo():
     assert "EXPort STARt" in resource.sent and "HARDCopy STARt" not in resource.sent
     scope.restore_hardcopy()                                 # rien à rétablir
     assert not any(c.startswith("HARDCopy") for c in resource.sent)
+
+
+def test_anciennes_requetes_d_abord_sur_un_ancien_firmware():
+    """TDS 7054 : pas de requête inconnue (2 s chacune) avant les anciennes formes."""
+    answers = {"HORIZONTAL:MAIN:SCALE?": "2.0E-7", "HORIZONTAL:RECORDLENGTH?": "5000",
+               "ZOOM:STATE?": "0"}
+    asked = []
+    state = dpo7000.read_state(lambda c: asked.append(c) or answers.get(c.upper()),
+                               old_first=True)
+    assert state["horizontal"]["scale"] == 2e-7
+    for recent in ("HORizontal:MODe:SCAle?", "HORizontal:MODe:RECOrdlength?",
+                   "ZOOm:ZOOM1:STATE?"):
+        assert recent not in asked
+
+
+def test_reglages_apres_capture_hardcopy():
+    resource = FakeTDS()
+    resource.answers["HORIZONTAL:MAIN:SCALE?"] = ":HORIZONTAL:MAIN:SCALE 2.0E-7"
+    scope = scope_with(resource)
+    scope.screenshot(CaptureSettings())
+    assert scope.scope_state()["horizontal"]["scale"] == 2e-7
+    assert "HORizontal:MAIn:SCAle?" in resource.sent
+    assert "HORizontal:MODe:SCAle?" not in resource.sent

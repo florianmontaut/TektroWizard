@@ -90,7 +90,9 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `METHOD_HARDCOPY`, sinon `METHOD_EXPORT`. HARDCopy (`_hardcopy`) : port et nom de
   fichier d'origine relevés une fois, fichier effacé AVANT l'impression (un fichier
   existant n'est pas remplacé : ancienne image relue à l'essai), `HARDCopy:PORT FILE`,
-  `FILEName`, `STARt`, `*OPC?`, puis `_fetch` (READFile, image complète, DELEte) ;
+  `FILEName`, `STARt`, `*OPC?`, puis `_fetch` (READFile, image complète, DELEte) répété
+  (`HARDCOPY_FIRST_WAIT` 0,3 s, lecture à 1 s de délai, `HARDCOPY_RETRY`, au plus
+  `HARDCOPY_MAX_WAIT` 10 s) : *OPC? répond avant la fin de l'écriture ;
   `restore_hardcopy` à la fermeture. Écran entier PNG 640 x 480 quels que soient
   contenu, rendu et format. Signal `WatchWorker.method_found` -> message d'état,
   « methode_capture » de chaque capture dans `index.json`.
@@ -184,8 +186,16 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   effet (PNG quand même). Le fichier déjà présent dans C:/Temp a été relu tel quel
   (image de 12:34:54) : pas remplacé par HARDCopy STARt. `HARDCopy:FORMat?`, `LAYout?`,
   `PALEtte?`, `VIEW?`, `INKSaver?` sans réponse ; `HARDCopy:FILEName?` répond. À la racine :
-  temp, TekScope, Tektronix, My Documents. Capture par HARDCopy dans le pilote : non
-  encore validée dans l'application.
+  temp, TekScope, Tektronix, My Documents.
+- Essai complet du 17/12/2026 (12 h 50) : capture par le pilote en échec (READFile sans
+  réponse) ; le fichier C:\temp\TektroWizard.png existait pourtant (nom MS-DOS
+  TEKTRO~1.PNG ; créé 12:48:41, modifié 12:48:42) : READFile parti juste après *OPC?,
+  avant l'écriture. L'« image non remplacée » de 12 h 41 s'explique de même. Correction :
+  lecture répétée (voir Choix de conception), non validée. Réglages tous lus par les
+  variantes (`HORizontal:MAIn:SCAle?` 2e-7 = écran, `HORizontal:RECOrdlength?` 5000,
+  `ZOOm:STATE?`), mais en 7 s (3 requêtes inconnues x 2 s) : `read_state(old_first=)`,
+  anciennes formes d'abord quand la capture passe par HARDCopy. Déclenchement détecté
+  (`ACQuire:STATE?` avec en-tête retiré).
 - Explorateur de fichiers distant prévu (lecture seule, rapatriement) : sur le TDS, pas
   de `CWD` et `DIR?` limité à la racine : l'utilisateur saisit lui-même le chemin du
   dossier (ou du fichier) à rapatrier (décision du 17/12/2026).

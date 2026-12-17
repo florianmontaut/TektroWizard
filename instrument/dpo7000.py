@@ -304,7 +304,7 @@ def _zoom_window(zoom: dict, channels: dict, horizontal: dict, width: float) -> 
     zoom["t_right"] = center + GRATICULE_DIVISIONS / 2 * per_div
 
 
-def read_state(query) -> dict:
+def read_state(query, old_first: bool = False) -> dict:
     """
     Réglages utiles à la numérisation d'une capture, lus par query(requête) -> texte, ou
     None si l'oscilloscope ne connaît pas la requête. Valeurs brutes, puis valeurs
@@ -315,9 +315,15 @@ def read_state(query) -> dict:
           déclenchement étant à « position » % de la largeur (plus le retard s'il est actif)
           (vérifié sur les captures du 15/12/2026) ;
         - zoom : « scale » (s/div), « t_left » / « t_right » de la vue zoomée (_zoom_window).
+    old_first : pour une requête à plusieurs formes (tuple, la récente d'abord), la
+    récente essayée en dernier (ancien firmware : TDS 7054).
     """
     def read(commands, field):
-        for command in (commands,) if isinstance(commands, str) else commands:
+        if isinstance(commands, str):
+            commands = (commands,)
+        elif old_first:
+            commands = tuple(commands[1:]) + (commands[0],)
+        for command in commands:
             text = query(command)
             if text is not None:
                 value = _answer(text)
@@ -363,6 +369,11 @@ class DPO7000:
 
     TIMEOUT_MS = 20000          # le transfert d'une image prend de l'ordre d'une seconde
     STATE_TIMEOUT_MS = 2000     # réglages : une requête inconnue reste sans réponse
+    # capture par HARDCopy : fichier écrit en 1 s environ après *OPC? (TDS 7054)
+    HARDCOPY_FIRST_WAIT = 0.3           # s, avant la première lecture
+    HARDCOPY_READ_TIMEOUT_MS = 1000     # fichier absent : READFile sans réponse
+    HARDCOPY_RETRY = 0.2                # s, entre deux lectures
+    HARDCOPY_MAX_WAIT = 10.0            # s, au-delà : échec
     CHUNK_SIZE = 1024 * 1024
 
     def __init__(self, address: int = DEFAULT_ADDRESS, board: int = 0,
@@ -495,7 +506,10 @@ class DPO7000:
 
     def scope_state(self) -> dict:
         """Réglages des voies, de la base de temps et du déclenchement (voir read_state)."""
-        return read_state(self._optional_query)
+        # ancien firmware (capture par HARDCopy) : anciennes formes des requêtes d'abord,
+        # sinon 2 s perdues par requête inconnue à la première image de chaque liaison
+        return read_state(self._optional_query,
+                          old_first=self.capture_method == METHOD_HARDCOPY)
 
     def trigger_mode(self) -> str:
         """AUTO ou NORMAL."""
@@ -579,14 +593,22 @@ class DPO7000:
         self._write("*CLS")
         return METHOD_HARDCOPY if esr & ESR_COMMAND_ERROR else METHOD_EXPORT
 
-    def _fetch(self, path: str) -> bytes:
-        """Fichier de l'oscilloscope lu (image complète exigée), puis effacé."""
+    def _fetch(self, path: str, timeout_ms: int | None = None) -> bytes:
+        """
+        Fichier de l'oscilloscope lu (image complète exigée), puis effacé. timeout_ms :
+        délai de la lecture (un fichier absent reste sans réponse).
+        """
         self._write(f'FILESystem:READFile "{path}"')
+        previous = self._inst.timeout
         try:
+            if timeout_ms is not None:
+                self._inst.timeout = timeout_ms
             data = parse_block(self._read_raw())
         except InstrumentError:
             self._flush()
             raise
+        finally:
+            self._inst.timeout = previous
         if not image_complete(data):
             self._flush()
             raise InstrumentError(f"Image reçue incomplète ou illisible ({len(data)} "
@@ -613,7 +635,21 @@ class DPO7000:
                         "HARDCopy STARt"):
             self._write(command)
         self._query("*OPC?")
-        return self._fetch(path)
+        # *OPC? répond avant la fin de l'écriture (essai du 17/12/2026 : fichier créé à
+        # 12:48:41, modifié à 12:48:42, READFile parti trop tôt resté sans réponse) :
+        # lecture répétée, délai court, jusqu'à ce que le fichier soit là et complet
+        time.sleep(self.HARDCOPY_FIRST_WAIT)
+        end = time.monotonic() + self.HARDCOPY_MAX_WAIT
+        while True:
+            try:
+                return self._fetch(path, self.HARDCOPY_READ_TIMEOUT_MS)
+            except InstrumentError as error:
+                self._write("*CLS")
+                if time.monotonic() >= end:
+                    raise InstrumentError(
+                        f"Image HARDCopy non lue après {self.HARDCOPY_MAX_WAIT:.0f} s "
+                        f"({path}) : {error}") from error
+                time.sleep(self.HARDCOPY_RETRY)
 
     def restore_hardcopy(self) -> None:
         """Port et nom de fichier d'impression rétablis tels qu'avant la première image."""
