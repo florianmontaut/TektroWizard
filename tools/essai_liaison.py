@@ -40,8 +40,10 @@ def step(title, action):
     try:
         result = action()
         shown = result
-        if isinstance(result, tuple) and result and isinstance(result[0], bytes):
-            shown = f"{len(result[0])} octets"     # pas d'image en clair à l'écran
+        if isinstance(result, bytes):
+            shown = f"{len(result)} octets"        # pas d'image en clair à l'écran
+        elif isinstance(result, tuple) and result and isinstance(result[0], bytes):
+            shown = f"{len(result[0])} octets"
     except KeyboardInterrupt:
         print("    passé (Ctrl+C)")
         return None

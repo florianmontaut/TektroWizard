@@ -202,6 +202,12 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   (1,75 s, PNG 640 x 480, 8750 octets) ; réglages lus en 0,94 s, toutes les requêtes ont
   répondu (anciennes formes d'abord) ; déclenchement NORMAL détecté. Reste à valider :
   l'application en surveillance, le mode Single, la capture immédiate.
+- Temps de capture (essai du 18/12/2026, 07 h 07, `DPO7000.timings`) : commandes 0,03 s
+  chacune, attente 1 s, puis READFile 0,63 s (13,5 ko) : la lecture d'un fichier en cours
+  d'écriture attend sa fin (un fichier pas encore créé, lui, reste sans réponse). Environ
+  1,6 s entre STARt et l'image complète, comme avec l'attente de 0,3 s : c'est le temps
+  de l'oscilloscope (rendu et compression du PNG, plus long qu'au diagnostic où l'écran
+  était plus simple : 8,7 ko). Capture courante 1,73 s, réglages 0,94 s.
 - Explorateur de fichiers distant prévu (lecture seule, rapatriement) : sur le TDS, pas
   de `CWD` et `DIR?` limité à la racine : l'utilisateur saisit lui-même le chemin du
   dossier (ou du fichier) à rapatrier (décision du 17/12/2026).
