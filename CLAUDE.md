@@ -161,7 +161,16 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   attente). Hypothèses : `EXPort` inconnu (anciens firmwares : `HARDCopy PORT FILE`) ou
   `READFile` inconnu. `essai_liaison.py --diagnostic` (`diagnose_capture`) décompose :
   READFile d'un fichier existant, effet de CWD sur DIR?, EXPort pas à pas puis HARDCopy,
-  `*ESR?` / `ALLEv?` après chaque commande. Résultats à relever.
+  `*ESR?` / `ALLEv?` après chaque commande.
+- Diagnostic du 17/12/2026 (12 h 36) : `READFile` fonctionne (AUTOEXEC.BAT, 386 octets) ;
+  `EXPort:*` et `FILESystem:CWD` inconnus (« Undefined header ») ; `DIR?` liste toujours
+  la racine C:/ ; `MKDir "C:/Temp"` : « File name error » (dossier existant ?) ;
+  `HARDCopy:PORT FILE`, `HARDCopy:FILEName`, `HARDCopy STARt` acceptés, `*OPC?` = 1,
+  `HARDCopy:FORMat` inconnu. Fichier HARDCopy non vérifié (cherché par DIR? dans C:/Temp,
+  invisible). Diagnostic corrigé : fichier écrit à la racine (.png, .bmp) et dans C:/Temp,
+  lu directement par READFile, format reconnu aux premiers octets, copie sur le PC
+  (`<sortie>_hardcopy_<n>.<format>`), effacé. Piste : capture par HARDCopy dans le pilote
+  si l'image revient.
 - Explorateur de fichiers distant prévu (lecture seule, rapatriement), après le
   diagnostic : sur le TDS, chemin suivi par l'application (pas de `CWD?`).
 

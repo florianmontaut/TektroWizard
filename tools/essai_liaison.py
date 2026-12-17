@@ -132,14 +132,16 @@ def show_files(scope, folder: str = "") -> None:
             pass
 
 
-def diagnose_capture(scope, remote_file: str) -> None:
+def diagnose_capture(scope, remote_file: str, output: str = "essai_capture") -> None:
     """
-    Capture pas à pas, pour un firmware où elle échoue (TDS 7054, FV 2.1.0) : erreurs lues
-    après chaque commande (*ESR?, ALLEv?), lecture d'un fichier existant seule, fichier
-    exporté cherché sur le disque, variante HARDCopy (seulement si le port FILE est
-    accepté : sinon STARt imprimerait), dossier courant changé (CWD). Rien n'est modifié
-    sur l'oscilloscope hors de ses fichiers temporaires (effacés), et du port HARDCopy
-    (rétabli).
+    Capture pas à pas, pour un firmware où elle échoue (TDS 7054, FV 2.1.0, essai du
+    17/12/2026 : EXPort et FILESystem:CWD inconnus, DIR? limité à la racine, READFile
+    accepté, HARDCopy PORT / FILEName / STARt acceptés mais pas HARDCopy:FORMat).
+    Erreurs lues après chaque commande (*ESR?, ALLEv?). L'image écrite par HARDCopy est
+    lue directement par READFile (DIR? ne voit que la racine), son format reconnu à ses
+    premiers octets, une copie enregistrée sur ce poste, le fichier effacé de
+    l'oscilloscope. HARDCopy STARt seulement si le port FILE est accepté (sinon il
+    imprimerait) ; port d'origine rétabli.
     """
     def query(command, timeout_ms=3000):
         previous = scope._inst.timeout
@@ -156,21 +158,27 @@ def diagnose_capture(scope, remote_file: str) -> None:
         return f"*ESR? = {query('*ESR?')} ; ALLEv? = {query('ALLEv?')}"
 
     def send(command):
+        """Envoie, affiche les erreurs ; True si l'oscilloscope n'en signale aucune."""
         try:
             scope._write(command)
         except InstrumentError as error:
             print(f"    {command:<45} ÉCHEC d'envoi : {error}")
-            return
-        print(f"    {command:<45} {events()}")
+            return False
+        esr = query("*ESR?")
+        allev = query("ALLEv?")
+        print(f"    {command:<45} *ESR? = {esr} ; ALLEv? = {allev}")
+        return esr.strip() == "0"
 
-    def read_file(path, timeout_ms=5000):
-        """Octets de FILESystem:READFile, ou None (délai dépassé)."""
+    def read_file(path, timeout_ms=10000):
+        """Octets de FILESystem:READFile, ou None (délai dépassé : fichier absent)."""
         previous = scope._inst.timeout
+        start = time.monotonic()
         try:
             scope._write(f'FILESystem:READFile "{path}"')
             scope._inst.timeout = timeout_ms
             data = scope._read_raw()
-            print(f"    READFile {path} : {len(data)} octets, début {data[:40]!r}")
+            print(f"    READFile {path} : {len(data)} octets en "
+                  f"{time.monotonic() - start:.2f} s, début {data[:24]!r}")
             return data
         except InstrumentError as error:
             scope._flush()
@@ -180,63 +188,70 @@ def diagnose_capture(scope, remote_file: str) -> None:
         finally:
             scope._inst.timeout = previous
 
-    def listing(folder):
-        send(f'FILESystem:CWD "{folder}"')
-        answer = query("FILESystem:DIR?")
-        print(f"    DIR? de {folder} : {answer[:300]}")
-        return answer
-
     print("\n=== Diagnostic de la capture")
     print(f"    erreurs en attente au départ : {events()}")
 
     print("\n--- 1. Lecture d'un fichier existant (READFile seul)")
-    read_file("C:/AUTOEXEC.BAT")
+    read_file("C:/AUTOEXEC.BAT", 5000)
 
-    print("\n--- 2. Changement de dossier (CWD, sans CWD?)")
-    root = listing("C:/")
-    tekscope = listing("C:/TekScope")
-    print("    CWD change le contenu de DIR? : "
-          + ("OUI" if tekscope != root else "NON (même liste)"))
-    listing("C:/")
+    print("\n--- 2. Racine du disque (DIR?, liste entière)")
+    root = query("FILESystem:DIR?")
+    print(f"    {root}")
+    names = {n.strip().strip('"').upper() for n in root.split(",")}
+    for folder in ("TEMP", "TEKSCOPE", "TEKTRONIX", "MY DOCUMENTS"):
+        print(f"    {folder:<13}: {'présent' if folder in names else 'absent'}")
 
-    print("\n--- 3. Export de l'écran (EXPort), erreurs après chaque commande")
-    folder = remote_file.rsplit("/", 1)[0]
-    path = f"{remote_file}.png"
-    send(f'FILESystem:MKDir "{folder}"')
-    for command in ("EXPort:FORMat PNG", "EXPort:VIEW FULLSCREEN",
-                    f'EXPort:FILEName "{path}"', "EXPort STARt"):
-        send(command)
-    print(f"    *OPC? = {query('*OPC?', 20000)}")
-    name = path.rsplit("/", 1)[1]
-    exported = name.upper() in listing(folder).upper()
-    print(f"    fichier {name} créé : {'OUI' if exported else 'NON'}")
-    if exported:
-        read_file(path, 20000)
-        send(f'FILESystem:DELEte "{path}"')
+    print("\n--- 3. Export de l'écran (EXPort)")
+    if not send("EXPort:FORMat PNG"):
+        print("    EXPort inconnu de ce firmware : étape abandonnée")
+    else:
+        path = f"{remote_file}.png"
+        for command in ("EXPort:VIEW FULLSCREEN", f'EXPort:FILEName "{path}"',
+                        "EXPort STARt"):
+            send(command)
+        print(f"    *OPC? = {query('*OPC?', 20000)}")
+        if read_file(path) is not None:
+            send(f'FILESystem:DELEte "{path}"')
 
     print("\n--- 4. Variante HARDCopy (anciens firmwares)")
     port = query("HARDCopy:PORT?")
     print(f"    HARDCopy:PORT? = {port}")
     if port.startswith("(sans"):
         print("    HARDCopy inconnu : variante abandonnée")
+        return
+    for info in ("HARDCopy:FILEName?", "HARDCopy:FORMat?", "HARDCopy:LAYout?",
+                 "HARDCopy:PALEtte?", "HARDCopy:VIEW?", "HARDCopy:INKSaver?"):
+        print(f"    {info:<22} = {query(info)}")
+    send("HARDCopy:PORT FILE")
+    if not query("HARDCopy:PORT?").upper().startswith("FILE"):
+        print("    port FILE refusé : pas de HARDCopy STARt (il imprimerait)")
     else:
-        hc_path = f"{remote_file}_hc.png"
-        send("HARDCopy:PORT FILE")
-        if query("HARDCopy:PORT?").upper().startswith("FILE"):
-            for command in ("HARDCopy:FORMat PNG", f'HARDCopy:FILEName "{hc_path}"',
-                            "HARDCopy STARt"):
-                send(command)
-            print(f"    *OPC? = {query('*OPC?', 20000)}")
-            hc_name = hc_path.rsplit("/", 1)[1]
-            created = hc_name.upper() in listing(folder).upper()
-            print(f"    fichier {hc_name} créé : {'OUI' if created else 'NON'}")
-            if created:
-                read_file(hc_path, 20000)
-                send(f'FILESystem:DELEte "{hc_path}"')
-        else:
-            print("    port FILE refusé : pas de HARDCopy STARt (il imprimerait)")
-        send(f"HARDCopy:PORT {port}")          # port d'origine rétabli
-    listing("C:/")
+        # racine (visible par DIR?), extensions .png / .bmp, puis le dossier de la veille
+        # (C:/Temp/TektroWizard_hc.png peut y être resté : lu puis effacé)
+        folder = remote_file.rsplit("/", 1)[0]
+        for number, path in enumerate(("C:/TektroWizard_hc.png", "C:/TektroWizard_hc.bmp",
+                                       f"{folder}/TektroWizard_hc.png"), 1):
+            print(f"\n    essai {number} : {path}")
+            send(f'HARDCopy:FILEName "{path}"')
+            start = time.monotonic()
+            send("HARDCopy STARt")
+            print(f"    *OPC? = {query('*OPC?', 30000)} "
+                  f"({time.monotonic() - start:.2f} s après STARt)")
+            if path.startswith("C:/TektroWizard"):
+                name = path[3:].upper()
+                listed = query("FILESystem:DIR?").upper()
+                print(f"    dans DIR? : {'OUI' if chr(34) + name + chr(34) in listed else 'NON'}")
+            data = read_file(path)
+            if data is None:
+                continue
+            print(f"    image : {describe(data)}")
+            kind = image_format_of(data)
+            if kind:
+                local = pathlib.Path(f"{output}_hardcopy_{number}.{kind.lower()}")
+                local.write_bytes(data)
+                print(f"    copie enregistrée : {local.resolve()}")
+            send(f'FILESystem:DELEte "{path}"')
+    send(f"HARDCopy:PORT {port}")          # port d'origine rétabli
 
 
 def search(host: str = "") -> int:
@@ -304,7 +319,7 @@ def main(argv=None) -> int:
             show_files(scope, args.dossier)
             return 0
         if args.diagnostic:
-            diagnose_capture(scope, args.fichier_distant)
+            diagnose_capture(scope, args.fichier_distant, args.sortie)
             return 0
         step("Mode de déclenchement (TRIGger:A:MODe?)", scope.trigger_mode)
         step("État d'acquisition (ACQuire:STOPAfter?, ACQuire:STATE?)",
