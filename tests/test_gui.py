@@ -72,6 +72,7 @@ def test_surveillance_capture_et_enregistre(tmp_path):
     wait_for(lambda: not ctrl.watching)
     assert ctrl.errors == []
     assert ctrl.view.actionWatch.text() == "Démarrer"
+    assert ctrl.params.child("Surveillance")["Armement"].startswith("TektroWizard")
 
     count = ctrl.capture_model.rowCount()
     files = sorted(ctrl.session.folder.glob("*.png"))

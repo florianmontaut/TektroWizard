@@ -39,6 +39,7 @@ class WatchSettings:
     min_interval: float = 0.0   # pause minimale entre deux captures (s)
     max_count: int = 0          # nombre d'images avant arrêt (0 : sans limite)
     force_normal: bool = False  # passe le déclenchement en NORMAL s'il est en AUTO
+    follow_single: bool = False  # suit l'oscilloscope sans jamais réarmer (mode Single)
     read_state: bool = True     # réglages de l'oscilloscope lus à chaque capture
     host: str = DEFAULT_HOST    # adresse IP (liaison LAN)
 
@@ -54,6 +55,9 @@ class WatchWorker(QtCore.QThread):
     connected = QtCore.pyqtSignal(str)              # identification de l'appareil
     armed = QtCore.pyqtSignal()
     waiting = QtCore.pyqtSignal()                   # mode Single : réarmement attendu
+    # mode reconnu au démarrage : (suivi sans réarmement, imposé par la case alors que
+    # l'oscilloscope n'est pas en Single)
+    mode_found = QtCore.pyqtSignal(bool, bool)
     # image, datetime (du déclenchement), réglages de l'oscilloscope (dict, ou None),
     # origine (ORIGIN_TRIGGER, ORIGIN_MANUAL)
     captured = QtCore.pyqtSignal(bytes, object, object, str)
@@ -90,11 +94,14 @@ class WatchWorker(QtCore.QThread):
                 if self.snapshot_only:
                     self._capture(instrument, ORIGIN_MANUAL)
                     return
-                if instrument.is_single():
+                single = instrument.is_single()
+                if single or self.settings.follow_single:
                     # chaque acquisition est décidée par l'utilisateur : pas d'exigence
                     # sur le mode de déclenchement, état de l'appareil laissé tel quel
+                    self.mode_found.emit(True, not single)
                     self._follow(instrument)
                     return
+                self.mode_found.emit(False, False)
                 self._check_trigger_mode(instrument)
                 instrument.prepare()
                 try:

@@ -33,7 +33,7 @@ PATH_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
 NUMBER_ROLE = QtCore.Qt.ItemDataRole.UserRole + 2
 
 # paramètres readonly : affichage seulement, jamais enregistrés
-STATE_PARAMS = ("Appareil", "Déclenchement", "Images de la séance")
+STATE_PARAMS = ("Appareil", "Déclenchement", "Armement", "Images de la séance")
 OTHER_DEVICE = "(autre)"        # liaison saisie, hors de la liste d'appareils
 DEVICE_ACTIONS = ("Enregistrer dans la liste", "Retirer de la liste")
 
@@ -123,6 +123,11 @@ class MainController(QtCore.QObject):
             dict(name="Surveillance", type="group", children=[
                 dict(name="Forcer le mode NORMAL", type="bool", value=False,
                      tip="Passe le déclenchement de l'oscilloscope en NORMAL s'il est en AUTO"),
+                dict(name="Mode Single (ne jamais réarmer)", type="bool", value=False,
+                     tip="TektroWizard suit l'oscilloscope sans rien lui écrire : une image "
+                         "à chaque acquisition, réarmée par vous (Single). Sans cette case, "
+                         "le mode Single est reconnu seulement s'il est réglé avant "
+                         "« Démarrer »"),
                 dict(name="Délai avant capture", type="float", value=0.3, step=0.1,
                      limits=(0.0, 10.0), suffix="s",
                      tip="Laisse l'oscilloscope finir d'afficher l'acquisition"),
@@ -135,6 +140,8 @@ class MainController(QtCore.QObject):
                      tip="Échelles, positions et base de temps enregistrés avec chaque "
                          "image (index.json), pour la numérisation des courbes"),
                 dict(name="Déclenchement", type="str", value="", readonly=True),
+                dict(name="Armement", type="str", value="", readonly=True,
+                     tip="Qui arme l'oscilloscope pendant la surveillance"),
                 dict(name="Images de la séance", type="int", value=0, readonly=True),
             ]),
         ])
@@ -395,7 +402,8 @@ class MainController(QtCore.QObject):
                              min_interval=watch["Intervalle minimal"],
                              max_count=watch["Nombre maximal"],
                              read_state=watch["Lire les réglages"],
-                             force_normal=watch["Forcer le mode NORMAL"])
+                             force_normal=watch["Forcer le mode NORMAL"],
+                             follow_single=watch["Mode Single (ne jamais réarmer)"])
 
     # ------------------------------------------------------------ liaison
     def test_link(self):
@@ -452,11 +460,13 @@ class MainController(QtCore.QObject):
         self._worker.connected.connect(self._on_connected)
         self._worker.armed.connect(self._on_armed)
         self._worker.waiting.connect(self._on_waiting)
+        self._worker.mode_found.connect(self._on_mode_found)
         self._worker.method_found.connect(self._on_method_found)
         self._worker.captured.connect(self._on_captured)
         self._worker.failed.connect(self._on_failed)
         self._worker.stopped.connect(self._on_stopped)
         self._worker.finished.connect(self._on_worker_finished)
+        self._set_state("Armement", "")
         self._set_running_state("Connexion...")
         self._update_actions()
         self._worker.start()
@@ -522,6 +532,26 @@ class MainController(QtCore.QObject):
     def _on_armed(self):
         count = len(self.session) if self.session else 0
         self._set_running_state(f"Armé, en attente d'un déclenchement ({count} image(s))")
+
+    def _on_mode_found(self, follow: bool, forced: bool):
+        """Mode reconnu au démarrage de la surveillance : qui arme l'oscilloscope."""
+        if self._closed:
+            return
+        if follow and not forced:
+            self._set_state("Armement", "Single de l'oscilloscope (pas de réarmement)")
+            text = ("Mode Single de l'oscilloscope : TektroWizard ne réarme pas. Réarmez "
+                    "avec Single après chaque capture.")
+        elif follow:
+            self._set_state("Armement", "Case « Mode Single » (pas de réarmement)")
+            text = ("Case « Mode Single » : TektroWizard ne réarme pas. L'oscilloscope "
+                    "n'est pas en Single : appuyez sur Single, sinon aucune acquisition "
+                    "ne se termine et rien n'est capturé.")
+        else:
+            self._set_state("Armement", "TektroWizard (acquisition unique, réarmée)")
+            text = ("TektroWizard arme l'oscilloscope à chaque capture. Pour garder la main "
+                    "(Single) : cochez « Mode Single » ou appuyez sur Single avant "
+                    "« Démarrer ».")
+        self._status(text, 30000)
 
     def _on_waiting(self):
         count = len(self.session) if self.session else 0

@@ -23,6 +23,8 @@ def run_worker(scope, cancel_after=None, snapshot_only=False, snapshot_after=Non
     worker.captured.connect(lambda data, when, state, origin: states.append(state))
     worker.captured.connect(lambda data, when, state, origin: origins.append(origin))
     worker.failed.connect(errors.append)
+    modes = run_worker.modes = []
+    worker.mode_found.connect(lambda follow, forced: modes.append((follow, forced)))
     worker.stopped.connect(stopped.append)
     if snapshot_after is not None:
         threading.Timer(snapshot_after, worker.request_snapshot).start()
@@ -126,3 +128,24 @@ def test_mode_single_nombre_maximal():
     scope.press_single()                               # déjà armé au démarrage
     images, errors, stopped = run_worker(scope, max_count=1)
     assert errors == [] and len(images) == 1 and stopped == [1]
+
+
+def test_mode_reconnu_au_demarrage():
+    run_worker(SimulatedScope(seed=0, delay=FAST), max_count=1)
+    assert run_worker.modes == [(False, False)]                 # armé par l'utilitaire
+    scope = SimulatedScope(seed=0, delay=(0.05, 0.05), single=True)
+    scope.press_single()
+    run_worker(scope, max_count=1)
+    assert run_worker.modes == [(True, False)]                  # Single de l'appareil
+
+
+def test_case_mode_single_jamais_de_rearmement():
+    """Case cochée, oscilloscope pas en Single : suivi sans rien écrire."""
+    scope = SimulatedScope(seed=0, delay=(0.05, 0.05), single=False)
+    armed = []
+    scope.arm = lambda: armed.append(True)             # l'utilitaire ne doit pas armer
+    threading.Timer(0.1, lambda: SimulatedScope.arm(scope)).start()   # Single pressé
+    images, errors, stopped = run_worker(scope, max_count=1, cancel_after=2.0,
+                                         follow_single=True)
+    assert errors == [] and armed == [] and len(images) == 1
+    assert run_worker.modes == [(True, True)]

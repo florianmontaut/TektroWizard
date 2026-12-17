@@ -83,7 +83,9 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   de déclenchement libre) ; capture quand `ACQuire:STATE?` repasse à 0, puis signal
   `waiting` et attente du réarmement par l'utilisateur, interrogé toutes les
   `REARM_PERIOD` (20 ms). Demande de l'utilisateur : l'utilitaire réarmait un oscilloscope
-  réglé en Single. Non validé sur l'appareil.
+  réglé en Single. Case « Mode Single (ne jamais réarmer) » (`WatchSettings.follow_single`) :
+  suivi imposé quel que soit l'état au démarrage. Signal `mode_found(suivi, imposé)` ->
+  ligne « Armement » (état, `STATE_PARAMS`) et message de 30 s. Non validé sur l'appareil.
 - Capture : `EXPort` vers un fichier du disque de l'oscilloscope, `FILESystem:READFile`,
   puis `FILESystem:DELEte`. Une image sans sa fin de fichier est refusée (et la sortie de
   l'appareil vidée) plutôt qu'enregistrée.
@@ -208,6 +210,13 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   1,6 s entre STARt et l'image complète, comme avec l'attente de 0,3 s : c'est le temps
   de l'oscilloscope (rendu et compression du PNG, plus long qu'au diagnostic où l'écran
   était plus simple : 8,7 ko). Capture courante 1,73 s, réglages 0,94 s.
+- Application validée sur le TDS par l'utilisateur (18/12/2026) : surveillance (attente
+  du déclenchement, capture par HARDCopy) et capture immédiate. Mode Single réglé sur
+  l'oscilloscope : l'application réarmait. Le TDS répond pourtant bien en Single
+  (`:ACQUIRE:STOPAFTER SEQUENCE`, `:ACQUIRE:STATE 0` après le déclenchement, `1` armé ;
+  `:ACQUIRE:MODE SAMPLE`) et la surveillance simulée avec ces réponses n'écrit rien :
+  cause probable, Single pressé après « Démarrer » (mode lu une seule fois). Ajout de la
+  case « Mode Single » et de la ligne « Armement » ; à revalider.
 - Explorateur de fichiers distant prévu (lecture seule, rapatriement) : sur le TDS, pas
   de `CWD` et `DIR?` limité à la racine : l'utilisateur saisit lui-même le chemin du
   dossier (ou du fichier) à rapatrier (décision du 17/12/2026).
