@@ -57,6 +57,7 @@ class WatchWorker(QtCore.QThread):
     # image, datetime (du déclenchement), réglages de l'oscilloscope (dict, ou None),
     # origine (ORIGIN_TRIGGER, ORIGIN_MANUAL)
     captured = QtCore.pyqtSignal(bytes, object, object, str)
+    method_found = QtCore.pyqtSignal(str)       # méthode de capture, à la première image
     failed = QtCore.pyqtSignal(str)
     stopped = QtCore.pyqtSignal(int)                # nombre d'images capturées
 
@@ -123,6 +124,10 @@ class WatchWorker(QtCore.QThread):
     def _capture(self, instrument, origin: str, when=None) -> None:
         when = when or datetime.datetime.now()
         data = instrument.screenshot(self.settings.capture)
+        method = getattr(instrument, "capture_method", None)
+        if method and method != getattr(self, "_method", None):
+            self._method = method
+            self.method_found.emit(method)
         # après l'image : les réglages ne changent pas entre les deux, l'image n'attend pas
         state = instrument.scope_state() if self.settings.read_state else None
         self.count += 1

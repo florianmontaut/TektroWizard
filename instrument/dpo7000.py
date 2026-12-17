@@ -72,6 +72,11 @@ DEFAULT_REMOTE_FILE = "C:/Temp/TektroWizard"
 
 TRIGGER_NORMAL = "NORMAL"
 
+# méthode de capture, choisie à la première image (DPO7000.capture_method)
+METHOD_EXPORT = "EXPort"            # DPO7054C (FV 10.5), DPO7054 (FV 5.3)
+METHOD_HARDCOPY = "HARDCopy"        # TDS 7054 (FV 2.1.0) : EXPort inconnu
+ESR_COMMAND_ERROR = 32              # bit 5 de *ESR? : commande inconnue
+
 
 class InstrumentError(Exception):
     pass
@@ -368,6 +373,8 @@ class DPO7000:
         self._inst = None
         self._saved_state = None
         self.unsupported: set[str] = set()      # requêtes restées sans réponse
+        self.capture_method: str | None = None  # METHOD_EXPORT / METHOD_HARDCOPY
+        self._hardcopy_saved = None             # (port, nom de fichier) d'origine
 
     # -- liaison
     def open(self) -> None:
@@ -393,8 +400,15 @@ class DPO7000:
                 from error
 
     def close(self) -> None:
-        """Rend la main à la face avant (GTL) et ferme la liaison."""
+        """
+        Rétablit les réglages d'impression (capture par HARDCopy), rend la main à la face
+        avant (GTL) et ferme la liaison.
+        """
         if self._inst is not None:
+            try:
+                self.restore_hardcopy()
+            except InstrumentError:
+                pass            # réglage d'impression non rétabli : sans conséquence
             try:
                 from pyvisa import constants
                 self._inst.control_ren(constants.RENLineOperation.address_gtl)
@@ -526,14 +540,18 @@ class DPO7000:
         return self._query("ACQuire:STOPAfter?").strip().upper().startswith("SEQ")
 
     def screenshot(self, settings: CaptureSettings) -> bytes:
-        """Image de l'écran, au format demandé."""
+        """
+        Image de l'écran. Par EXPort (format et contenu demandés) ; si l'oscilloscope ne
+        connaît pas EXPort (TDS 7054, FV 2.1.0), par HARDCopy vers un fichier : écran
+        entier en PNG, quels que soient les réglages. Méthode choisie à la première image.
+        """
         settings.validate()
+        if self.capture_method is None:
+            self.capture_method = self._detect_method(settings)
+        if self.capture_method == METHOD_HARDCOPY:
+            return self._hardcopy(settings)
         path = settings.remote_path
-        folder = path.rsplit("/", 1)[0] if "/" in path else ""
-        if folder:
-            # erreur sans conséquence si le dossier existe : effacée par *CLS
-            self._write(f'FILESystem:MKDir "{folder}"')
-            self._write("*CLS")
+        self._make_folder(path)
         for command in (f"EXPort:FORMat {settings.image_format}",
                         f"EXPort:VIEW {VIEWS[settings.view]}",
                         f"EXPort:IMAGe {IMAGES[settings.image]}",
@@ -541,6 +559,28 @@ class DPO7000:
                         "EXPort STARt"):
             self._write(command)
         self._query("*OPC?")                  # attend que le fichier soit écrit
+        return self._fetch(path)
+
+    def _make_folder(self, path: str) -> None:
+        folder = path.rsplit("/", 1)[0] if "/" in path else ""
+        if folder:
+            # erreur sans conséquence si le dossier existe : effacée par *CLS
+            self._write(f'FILESystem:MKDir "{folder}"')
+            self._write("*CLS")
+
+    def _detect_method(self, settings: CaptureSettings) -> str:
+        """EXPort, sauf si l'oscilloscope le refuse (commande inconnue dans *ESR?)."""
+        self._write("*CLS")
+        self._write(f"EXPort:FORMat {settings.image_format}")
+        try:
+            esr = int(float(self._query("*ESR?")))
+        except ValueError:
+            esr = 0
+        self._write("*CLS")
+        return METHOD_HARDCOPY if esr & ESR_COMMAND_ERROR else METHOD_EXPORT
+
+    def _fetch(self, path: str) -> bytes:
+        """Fichier de l'oscilloscope lu (image complète exigée), puis effacé."""
         self._write(f'FILESystem:READFile "{path}"')
         try:
             data = parse_block(self._read_raw())
@@ -553,6 +593,41 @@ class DPO7000:
                                   f"octets, début : {data[:16]!r}).")
         self._write(f'FILESystem:DELEte "{path}"')
         return data
+
+    def _hardcopy(self, settings: CaptureSettings) -> bytes:
+        """
+        Capture des anciens firmwares (validée sur le TDS 7054 le 17/12/2026) : HARDCopy
+        vers un fichier, écran entier, PNG 640 x 480 (HARDCopy:FORMat inconnu, extension
+        sans effet). Le fichier est effacé AVANT l'impression : un fichier existant n'est
+        pas remplacé (essai : ancienne image relue). Réglages d'impression d'origine
+        relevés une fois, rétablis par restore_hardcopy().
+        """
+        path = settings.remote_file.strip() + EXTENSIONS["PNG"]
+        if self._hardcopy_saved is None:
+            self._hardcopy_saved = (self._optional_query("HARDCopy:PORT?"),
+                                    self._optional_query("HARDCopy:FILEName?"))
+        self._make_folder(path)
+        self._write(f'FILESystem:DELEte "{path}"')
+        self._write("*CLS")                   # fichier absent : erreur effacée
+        for command in ("HARDCopy:PORT FILE", f'HARDCopy:FILEName "{path}"',
+                        "HARDCopy STARt"):
+            self._write(command)
+        self._query("*OPC?")
+        return self._fetch(path)
+
+    def restore_hardcopy(self) -> None:
+        """Port et nom de fichier d'impression rétablis tels qu'avant la première image."""
+        if self._hardcopy_saved is None:
+            return
+        port, name = self._hardcopy_saved
+        self._hardcopy_saved = None
+        if port:
+            self._write(f"HARDCopy:PORT {port}")
+        if name:
+            name = name.strip()
+            if not name.startswith('"'):
+                name = f'"{name}"'
+            self._write(f"HARDCopy:FILEName {name}")
 
 
 # --------------------------------------------------------------------------- simulation
@@ -572,6 +647,7 @@ class SimulatedScope:
         self.delay = delay or self.DELAY
         self._fires_at = None
         self.count = 0
+        self.capture_method = METHOD_EXPORT
 
     def open(self) -> None:
         pass

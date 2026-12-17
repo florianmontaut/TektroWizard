@@ -62,7 +62,11 @@ export de l'écran puis variante `HARDCopy` des anciens firmwares, avec les erre
 l'appareil (`*ESR?`, `ALLEv?`) après chaque commande. Pour un oscilloscope dont la capture
 échoue (TDS 7054).
 
-Anciens firmwares (TDS 7054, FV 2.1.0) : les réponses précédées de leur en-tête
+Anciens firmwares (TDS 7054, FV 2.1.0) : la capture passe par `HARDCopy` (vers un
+fichier) quand l'oscilloscope ne connaît pas `EXPort` : écran entier en PNG 640 x 480,
+quels que soient le contenu, le rendu et le format choisis (message dans la barre d'état,
+« methode_capture » dans `index.json`). Les réglages d'impression de l'oscilloscope sont
+rétablis à la fin. Les réponses précédées de leur en-tête
 (« :TRIGGER:A:MODE AUTO ») sont acceptées, et les réglages sont lus par les requêtes que
 l'appareil connaît (`HORizontal:MAIn:SCAle?` à défaut de `HORizontal:MODe:SCAle?`...).
 

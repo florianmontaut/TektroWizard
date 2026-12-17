@@ -19,7 +19,8 @@ class FakeResource:
         self.cleared = 0
         self.answers = {"*IDN?": "TEKTRONIX,DPO7054C,B0,CF:91.1CT FV:10.5.3 Build 1",
                         "TRIGGER:A:MODE?": "NORMAL", "ACQUIRE:STATE?": "0",
-                        "ACQUIRE:STOPAFTER?": "RUNSTOP", "*OPC?": "1", **(answers or {})}
+                        "ACQUIRE:STOPAFTER?": "RUNSTOP", "*OPC?": "1", "*ESR?": "0",
+                        **(answers or {})}
         self.raw = raw
 
     def write(self, command):
@@ -299,3 +300,98 @@ def test_requetes_des_anciens_firmwares():
     assert state["horizontal"]["record_length"] == 5000
     assert state["zoom"]["state"] == "0"
     assert "HORizontal:SCAle?" not in asked              # arrêt à la première réponse
+
+
+class FakeTDS(FakeResource):
+    """
+    TDS 7054 (FV 2.1.0) : EXPort inconnu (*ESR? = 32), réponses avec en-tête, HARDCopy
+    vers un fichier ; un fichier existant n'est pas remplacé par HARDCopy STARt.
+    """
+
+    def __init__(self):
+        super().__init__({"HARDCOPY:PORT?": ":HARDCOPY:PORT PRINTER",
+                          "HARDCOPY:FILENAME?": ':HARDCOPY:FILENAME "C:/hardcopy.png"'})
+        self.files = {}
+        self.esr = 0
+        self.name = None
+        self.reading = None
+
+    def write(self, command):
+        super().write(command)
+        if command.startswith("EXPort"):
+            self.esr |= 32
+        elif command == "*CLS":
+            self.esr = 0
+        elif command.startswith("HARDCopy:FILEName"):
+            self.name = command.split('"')[1]
+        elif command == "HARDCopy STARt":
+            self.files.setdefault(self.name, simulated_png(64, 48, 2.0, 0.5))
+        elif command.startswith("FILESystem:DELEte"):
+            if self.files.pop(command.split('"')[1], None) is None:
+                self.esr |= 16
+        elif command.startswith("FILESystem:READFile"):
+            self.reading = command.split('"')[1]
+
+    def query(self, command):
+        if command == "*ESR?":
+            self.sent.append(command)
+            esr, self.esr = self.esr, 0
+            return f"*ESR {esr}\n"
+        return super().query(command)
+
+    def read_raw(self):
+        if self.reading not in self.files:
+            raise TimeoutError("VI_ERROR_TMO")
+        return self.files[self.reading]
+
+
+def test_capture_par_hardcopy():
+    resource = FakeTDS()
+    scope = scope_with(resource)
+    settings = CaptureSettings(image_format="JPEG", remote_file="C:/Temp/tw")
+    data = scope.screenshot(settings)
+    assert scope.capture_method == dpo7000.METHOD_HARDCOPY
+    assert image_format_of(data) == "PNG" and image_size(data) == (64, 48)
+    assert resource.files == {}                              # effacé après lecture
+    sent = resource.sent
+    assert not any(c.startswith("EXPort") for c in sent[sent.index("*ESR?"):])
+    order = [sent.index(c) for c in ('FILESystem:DELEte "C:/Temp/tw.png"',
+                                     "HARDCopy:PORT FILE",
+                                     'HARDCopy:FILEName "C:/Temp/tw.png"',
+                                     "HARDCopy STARt", "*OPC?",
+                                     'FILESystem:READFile "C:/Temp/tw.png"')]
+    assert order == sorted(order)
+    # méthode et réglages d'origine relevés une seule fois
+    scope.screenshot(settings)
+    assert sent.count("EXPort:FORMat JPEG") == 1
+    assert sent.count("HARDCopy:PORT?") == 1
+    # rétablis à la fermeture
+    scope.restore_hardcopy()
+    assert sent[-2:] == ["HARDCopy:PORT PRINTER", 'HARDCopy:FILEName "C:/hardcopy.png"']
+
+
+def test_hardcopy_ne_relit_pas_une_ancienne_image():
+    """Un fichier resté sur le disque n'est pas remplacé par HARDCopy : effacé avant."""
+    resource = FakeTDS()
+    old = simulated_png(10, 10, 1.0, 0.0)
+    resource.files["C:/Temp/tw.png"] = old
+    data = scope_with(resource).screenshot(CaptureSettings(remote_file="C:/Temp/tw"))
+    assert data != old and image_size(data) == (64, 48)
+
+
+def test_hardcopy_retabli_a_la_fermeture():
+    resource = FakeTDS()
+    scope = scope_with(resource)
+    scope.screenshot(CaptureSettings())
+    scope.close()
+    assert "HARDCopy:PORT PRINTER" in resource.sent
+
+
+def test_export_garde_sur_un_dpo():
+    resource = FakeResource(raw=PNG)
+    scope = scope_with(resource)
+    scope.screenshot(CaptureSettings())
+    assert scope.capture_method == dpo7000.METHOD_EXPORT
+    assert "EXPort STARt" in resource.sent and "HARDCopy STARt" not in resource.sent
+    scope.restore_hardcopy()                                 # rien à rétablir
+    assert not any(c.startswith("HARDCopy") for c in resource.sent)

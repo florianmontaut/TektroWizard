@@ -57,6 +57,7 @@ class MainController(QtCore.QObject):
         self._search: SearchWorker | None = None     # recherche des oscilloscopes
         self.devices = DeviceList.from_list(self.options.get("devices"))
         self._filling = False                        # champs remplis depuis la liste
+        self.capture_method = ""                     # EXPort / HARDCopy, dernière liaison
         self._closed = False
 
         # modèle Qt parenté à sa vue : détruit avec elle, dans l'ordre
@@ -451,6 +452,7 @@ class MainController(QtCore.QObject):
         self._worker.connected.connect(self._on_connected)
         self._worker.armed.connect(self._on_armed)
         self._worker.waiting.connect(self._on_waiting)
+        self._worker.method_found.connect(self._on_method_found)
         self._worker.captured.connect(self._on_captured)
         self._worker.failed.connect(self._on_failed)
         self._worker.stopped.connect(self._on_stopped)
@@ -488,6 +490,7 @@ class MainController(QtCore.QObject):
             self.session.capture_settings = watch.capture.to_dict()
         self._snapshot = self._make_worker(watch, snapshot_only=True)
         self._snapshot.connected.connect(self._on_connected)
+        self._snapshot.method_found.connect(self._on_method_found)
         self._snapshot.captured.connect(self._on_captured)
         self._snapshot.failed.connect(self._on_failed)
         self._snapshot.finished.connect(self._on_snapshot_finished)
@@ -525,6 +528,16 @@ class MainController(QtCore.QObject):
         self._set_running_state("Mode Single : réarmez l'oscilloscope (Single) pour la "
                                 f"capture suivante ({count} image(s))")
 
+    def _on_method_found(self, method: str):
+        """Méthode de capture de l'oscilloscope (avant sa première image)."""
+        if self._closed:
+            return
+        self.capture_method = method
+        if method == dpo7000.METHOD_HARDCOPY:
+            self._status("Ancien firmware : capture par HARDCopy, écran entier en PNG "
+                         "640 x 480 ; contenu, rendu et format de l'image sans effet.",
+                         20000)
+
     def _on_captured(self, data: bytes, when, state=None, origin=""):
         if self._closed or self.session is None:
             return
@@ -534,6 +547,8 @@ class MainController(QtCore.QObject):
         extension = dpo7000.EXTENSIONS[image_format]
         try:
             meta = {"origine": origin} if origin else {}
+            if self.capture_method:
+                meta["methode_capture"] = self.capture_method
             if state is not None:
                 meta["oscilloscope"] = state
             path = self.session.add(data, extension, when, **meta)

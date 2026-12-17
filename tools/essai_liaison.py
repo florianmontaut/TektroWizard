@@ -28,8 +28,9 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from instrument import discovery                                           # noqa: E402
-from instrument.dpo7000 import (DEFAULT_REMOTE_FILE, DPO7000, CaptureSettings,  # noqa: E402
-                                VIEWS, InstrumentError, image_format_of,
+from instrument.dpo7000 import (DEFAULT_REMOTE_FILE, DPO7000, EXTENSIONS,  # noqa: E402
+                                METHOD_EXPORT, METHOD_HARDCOPY, VIEWS, CaptureSettings,
+                                InstrumentError, image_format_of,
                                 image_size, lan_resource)
 
 
@@ -58,17 +59,28 @@ def describe(data: bytes) -> str:
 
 
 def capture_views(scope, args) -> None:
-    """Une image par contenu (EXPort:VIEW) : valeur relue à l'appareil, dimensions."""
+    """
+    Une image par contenu (EXPort:VIEW) : valeur relue à l'appareil, dimensions. Ancien
+    firmware (capture par HARDCopy : écran entier seulement) : une seule image.
+    """
     for number, view in enumerate(VIEWS, start=1):
         settings = CaptureSettings(view=view, remote_file=args.fichier_distant)
         result = step(f"Capture n°{number} « {view} »",
-                      lambda: (scope.screenshot(settings), scope._query("EXPort:VIEW?")))
+                      lambda: (scope.screenshot(settings),
+                               scope._query("EXPort:VIEW?")
+                               if scope.capture_method == METHOD_EXPORT else "-"))
+        print(f"    méthode de capture : {scope.capture_method}")
         if result:
             data, view_back = result
-            path = pathlib.Path(f"{args.sortie}_{number}{settings.extension}")
+            kind = image_format_of(data) or settings.image_format
+            path = pathlib.Path(f"{args.sortie}_{number}{EXTENSIONS[kind]}")
             path.write_bytes(data)
             print(f"    relu : VIEW={view_back}")
             print(f"    {describe(data)} -> {path.resolve()}")
+        if scope.capture_method == METHOD_HARDCOPY:
+            print("    HARDCopy : écran entier quel que soit le contenu demandé, "
+                  "une seule image")
+            break
 
 
 def show_state(scope) -> None:
