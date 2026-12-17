@@ -93,7 +93,7 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   fichier d'origine relevés une fois, fichier effacé AVANT l'impression (un fichier
   existant n'est pas remplacé : ancienne image relue à l'essai), `HARDCopy:PORT FILE`,
   `FILEName`, `STARt`, `*OPC?`, puis `_fetch` (READFile, image complète, DELEte) répété
-  (`HARDCOPY_FIRST_WAIT` 0,3 s, lecture à 1 s de délai, `HARDCOPY_RETRY`, au plus
+  (`HARDCOPY_FIRST_WAIT` 1 s, 0,3 s faisait échouer la première lecture, lecture à 1 s de délai, `HARDCOPY_RETRY`, au plus
   `HARDCOPY_MAX_WAIT` 10 s) : *OPC? répond avant la fin de l'écriture ;
   `restore_hardcopy` à la fermeture. Écran entier PNG 640 x 480 quels que soient
   contenu, rendu et format. Signal `WatchWorker.method_found` -> message d'état,

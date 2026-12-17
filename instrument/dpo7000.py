@@ -369,8 +369,9 @@ class DPO7000:
 
     TIMEOUT_MS = 20000          # le transfert d'une image prend de l'ordre d'une seconde
     STATE_TIMEOUT_MS = 2000     # réglages : une requête inconnue reste sans réponse
-    # capture par HARDCopy : fichier écrit en 1 s environ après *OPC? (TDS 7054)
-    HARDCOPY_FIRST_WAIT = 0.3           # s, avant la première lecture
+    # capture par HARDCopy : fichier écrit en 1 s environ après *OPC? (TDS 7054 ; avec
+    # 0,3 s, la première lecture échouait : capture en 1,75 s, essai du 18/12/2026)
+    HARDCOPY_FIRST_WAIT = 1.0           # s, avant la première lecture
     HARDCOPY_READ_TIMEOUT_MS = 1000     # fichier absent : READFile sans réponse
     HARDCOPY_RETRY = 0.2                # s, entre deux lectures
     HARDCOPY_MAX_WAIT = 10.0            # s, au-delà : échec
