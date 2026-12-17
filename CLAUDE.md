@@ -198,6 +198,10 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `ZOOm:STATE?`), mais en 7 s (3 requêtes inconnues x 2 s) : `read_state(old_first=)`,
   anciennes formes d'abord quand la capture passe par HARDCopy. Déclenchement détecté
   (`ACQuire:STATE?` avec en-tête retiré).
+- Essai complet du 18/12/2026 (06 h 55), validé : capture par HARDCopy dans le pilote
+  (1,75 s, PNG 640 x 480, 8750 octets) ; réglages lus en 0,94 s, toutes les requêtes ont
+  répondu (anciennes formes d'abord) ; déclenchement NORMAL détecté. Reste à valider :
+  l'application en surveillance, le mode Single, la capture immédiate.
 - Explorateur de fichiers distant prévu (lecture seule, rapatriement) : sur le TDS, pas
   de `CWD` et `DIR?` limité à la racine : l'utilisateur saisit lui-même le chemin du
   dossier (ou du fichier) à rapatrier (décision du 17/12/2026).
