@@ -82,6 +82,14 @@ l'appareil connaît (`HORizontal:MAIn:SCAle?` à défaut de `HORizontal:MODe:SCA
 5. *Capture immédiate* (F5) : l'écran tel qu'il est (zoom, curseurs, mesures ajoutées
    après coup), sans attendre de déclenchement ; pendant la surveillance comme en dehors.
    L'image rejoint la séance en cours, marquée « manuelle ».
+6. *Fichiers de l'oscilloscope...* (hors surveillance) : explorateur en **lecture seule**
+   du disque de l'oscilloscope. Double-clic sur un dossier pour l'ouvrir, sur un fichier
+   pour le rapatrier ; ou sélection de plusieurs fichiers puis *Rapatrier vers...*. Un
+   fichier déjà présent sur le PC n'est pas remplacé (« nom (2).ext »). Rien n'est
+   modifié sur l'oscilloscope (dossier courant rétabli après chaque lecture). Un dossier
+   ne se rapatrie pas en bloc : ses fichiers un par un.
+   TDS 7054 (Windows 98) : pas de changement de dossier possible, seule la racine est
+   listée ; saisir le chemin complet du fichier (« C:/Temp/essai.png ») puis *Aller*.
 
 ## Annotations
 

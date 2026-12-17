@@ -76,6 +76,7 @@ TRIGGER_NORMAL = "NORMAL"
 METHOD_EXPORT = "EXPort"            # DPO7054C (FV 10.5), DPO7054 (FV 5.3)
 METHOD_HARDCOPY = "HARDCopy"        # TDS 7054 (FV 2.1.0) : EXPort inconnu
 ESR_COMMAND_ERROR = 32              # bit 5 de *ESR? : commande inconnue
+ESR_ERRORS = 0x3C                   # bits 2 à 5 : erreurs de requête, appareil, exécution, commande
 
 
 class InstrumentError(Exception):
@@ -689,6 +690,50 @@ class DPO7000:
             self._write(f"HARDCopy:FILEName {name}")
 
 
+    # -- système de fichiers (explorateur, lecture seule : CWD et lectures seulement)
+    FILE_TIMEOUT_MS = 10000     # READFile : par bloc lu ; un dossier ou un absent : rien
+
+    def fs_current(self) -> str | None:
+        """Dossier courant (FILESystem:CWD?), None si l'oscilloscope ne le connaît pas."""
+        answer = self._optional_query("FILESystem:CWD?")
+        return None if answer is None else answer.strip().strip('"')
+
+    def fs_change(self, path: str) -> bool:
+        """
+        Entre dans un dossier ; faux si l'oscilloscope le refuse (*ESR? 16, « No such
+        directory » : fichier ou nom inexistant, dossier courant inchangé ; validé sur les
+        DPO7054C et DPO7054 le 18/12/2026) ou s'il ne connaît pas CWD (TDS 7054).
+        """
+        self._write(f'FILESystem:CWD "{path}"')
+        try:
+            esr = int(float(self._query("*ESR?")))
+        except ValueError:
+            esr = 0
+        return not esr & ESR_ERRORS
+
+    def fs_list(self) -> list[str]:
+        """Noms du dossier courant (FILESystem:DIR?), « . » et « .. » compris."""
+        return re.findall(r'"([^"]*)"', self._query("FILESystem:DIR?"))
+
+    def fs_read(self, path: str, timeout_ms: int | None = None) -> bytes:
+        """Octets d'un fichier (FILESystem:READFile) ; sans réponse : InstrumentError."""
+        self._write(f'FILESystem:READFile "{path}"')
+        previous = self._inst.timeout
+        try:
+            self._inst.timeout = timeout_ms or self.FILE_TIMEOUT_MS
+            return self._read_raw()
+        except InstrumentError as error:
+            self._flush()
+            raise InstrumentError(f"Lecture de {path} impossible (fichier absent, dossier "
+                                  f"ou délai dépassé) : {error}") from error
+        finally:
+            self._inst.timeout = previous
+
+    def fs_clear(self) -> None:
+        """Erreurs laissées par les essais d'entrée dans un fichier effacées (*CLS)."""
+        self._write("*CLS")
+
+
 # --------------------------------------------------------------------------- simulation
 class SimulatedScope:
     """
@@ -749,6 +794,45 @@ class SimulatedScope:
 
     def is_single(self) -> bool:
         return self.single
+
+    # -- système de fichiers simulé (explorateur)
+    FILES = {"C:/": {"TekScope": {"Waveforms": {"essai.wfm": b"WFM" * 1000},
+                                  "Setups": {"reglage.set": b"TRIGGER:A:MODE NORMAL"},
+                                  "Masks": {}},
+                     "Temp": {},
+                     "TEK.xml": b"<tek/>",
+                     "TestResult.txt": b"OK"}}
+
+    def _fs_node(self, path: str):
+        node = self.FILES["C:/"]
+        for part in [p for p in path.replace("\\", "/")[2:].split("/") if p]:
+            if not isinstance(node, dict) or part not in node:
+                return None
+            node = node[part]
+        return node
+
+    def fs_current(self) -> str | None:
+        return getattr(self, "_fs_cwd", "C:/")
+
+    def fs_change(self, path: str) -> bool:
+        if isinstance(self._fs_node(path), dict):
+            self._fs_cwd = path
+            return True
+        return False
+
+    def fs_list(self) -> list[str]:
+        node = self._fs_node(self.fs_current())
+        return ([] if self.fs_current().rstrip("/") == "C:" else [".", ".."]) + list(node)
+
+    def fs_read(self, path: str, timeout_ms=None) -> bytes:
+        data = self._fs_node(path)
+        if not isinstance(data, bytes):
+            raise InstrumentError(f"Lecture de {path} impossible (fichier absent, dossier "
+                                  "ou délai dépassé).")
+        return data
+
+    def fs_clear(self) -> None:
+        pass
 
     def press_single(self) -> None:
         """Tests : l'utilisateur appuie sur Single (réarmement depuis la face avant)."""

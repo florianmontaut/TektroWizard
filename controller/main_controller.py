@@ -19,6 +19,7 @@ from pyqtgraph.parametertree import Parameter
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from controller.annotations import Annotations
+from controller.file_browser import FileBrowser
 from controller.search import Found, SearchWorker
 from controller.watcher import ORIGIN_MANUAL, WatchSettings, WatchWorker
 from instrument import dpo7000
@@ -26,6 +27,7 @@ from instrument.dpo7000 import CaptureSettings, InstrumentError, open_instrument
 from model.capture_session import CaptureSession, KeyParameter, SessionError
 from model.devices import Device, DeviceList, parse_idn
 from qtsocle import options_panel, settings, theme
+from view.file_browser import FileBrowserDialog
 from ressources import app_settings
 
 APP = "TektroWizard"
@@ -55,6 +57,7 @@ class MainController(QtCore.QObject):
         self._worker: WatchWorker | None = None      # surveillance
         self._snapshot: WatchWorker | None = None    # capture immédiate hors surveillance
         self._search: SearchWorker | None = None     # recherche des oscilloscopes
+        self._browser: FileBrowser | None = None     # explorateur des fichiers
         self.devices = DeviceList.from_list(self.options.get("devices"))
         self._filling = False                        # champs remplis depuis la liste
         self.capture_method = ""                     # EXPort / HARDCopy, dernière liaison
@@ -81,6 +84,7 @@ class MainController(QtCore.QObject):
         view.actionSnapshot.triggered.connect(self.capture_now)
         view.actionOpenFolder.triggered.connect(self.open_folder)
         view.actionOpenSession.triggered.connect(self.open_session)
+        view.actionFiles.triggered.connect(self.browse_files)
         view.actionCopy.triggered.connect(self.copy_image)
         view.actionOptions.triggered.connect(self.edit_options)
         view.actionDark.toggled.connect(self.set_dark_mode)
@@ -632,6 +636,7 @@ class MainController(QtCore.QObject):
         v.actionTestLink.setEnabled(not self.busy)
         v.actionSearch.setEnabled(not self.busy)
         v.actionOpenSession.setEnabled(not self.busy)
+        v.actionFiles.setEnabled(not self.busy)
         self.params.child("Liaison").setOpts(enabled=not self.busy)
         self.params.child("Image").setOpts(enabled=not self.busy)
 
@@ -754,6 +759,44 @@ class MainController(QtCore.QObject):
         self._set_session(session)
         self._status(f"Séance {session.folder.name} : {len(session)} image(s).")
 
+    # ------------------------------------------------------------ fichiers
+    def browse_files(self):
+        """
+        Explorateur des fichiers de l'oscilloscope (lecture seule), hors surveillance :
+        même liaison.
+        """
+        if self.busy or self._browser is not None:
+            return
+        dialog = FileBrowserDialog(self.view)
+        start = self.options.get("remote_files_dir") or self.options["captures_dir"]
+        self._browser = FileBrowser(dialog, self._file_opener(), start, self)
+        self._browser.downloaded.connect(self._on_files_downloaded)
+        dialog.finished.connect(self._on_browser_closed)
+        self._prepare_browser(self._browser)
+        self._browser.start()
+
+    def _file_opener(self):
+        """Ouvre une liaison neuve à chaque opération (remplacé dans les tests)."""
+        link = self.params.child("Liaison")
+        kind, address, host = link["Type"], link["Adresse GPIB"], link["Adresse IP"]
+        return lambda: open_instrument(kind, address, host)
+
+    def _prepare_browser(self, browser):
+        """Point d'entrée des tests (dossier de rapatriement, messages)."""
+
+    def _on_files_downloaded(self, paths: list):
+        if self._browser is not None:
+            self.options["remote_files_dir"] = self._browser.target_dir
+        if paths:
+            self._status(f"{len(paths)} fichier(s) rapatrié(s) dans "
+                         f"{pathlib.Path(paths[0]).parent}")
+
+    def _on_browser_closed(self, _result):
+        browser, self._browser = self._browser, None
+        if browser is not None:
+            browser.dialog.deleteLater()
+            browser.deleteLater()
+
     def _ask_folder(self) -> str:
         """Dossier de séance choisi (remplacé dans les tests)."""
         start = (str(self.session.folder.parent) if self.session is not None
@@ -812,6 +855,8 @@ class MainController(QtCore.QObject):
 
     def _on_closing(self):
         self._closed = True
+        if self._browser is not None:
+            self._browser.dialog.reject()           # lecture en cours : arrêtée
         for worker in (self._worker, self._snapshot, self._search):
             if worker is not None:
                 worker.cancel()

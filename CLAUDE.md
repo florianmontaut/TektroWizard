@@ -60,6 +60,13 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   sous-réseau supposé /24, et 255.255.255.255) et en direct aux adresses connues ;
   `gpib_addresses` par `list_resources`. `controller/search.py` : `SearchWorker`
   (QThread : recherche puis *IDN? de chacun, `Found`).
+- `instrument/remote_files.py` : `RemoteFiles` (explorateur en lecture seule : `list`,
+  `read`, dossier courant d'origine rétabli à `close`), `Entry`, chemins à barres
+  obliques (`normalize`, `join`, `parent`). `DPO7000.fs_current` / `fs_change` /
+  `fs_list` / `fs_read` / `fs_clear` (et `SimulatedScope`, arbre `FILES`).
+  `controller/file_browser.py` : `FileBrowser`, `FilesTask` (QThread : une liaison
+  ouverte par opération), `unique_path` ; `view/file_browser.py` : `FileBrowserDialog`
+  (action « Fichiers de l'oscilloscope... », hors surveillance).
 - `tools/essai_liaison.py` : essai console pas à pas sur l'appareil réel.
 - `model/` : calcul et données, sans Qt.
 - `view/` : fenêtres, sans logique.
@@ -219,9 +226,10 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   cause probable, Single pressé après « Démarrer » (mode lu une seule fois). Ajout de la
   case « Mode Single » et de la ligne « Armement » : mode Single validé sur le TDS par
   l'utilisateur (18/12/2026). Application entièrement validée sur le TDS.
-- Explorateur de fichiers distant prévu (lecture seule, rapatriement) : sur le TDS, pas
-  de `CWD` et `DIR?` limité à la racine : l'utilisateur saisit lui-même le chemin du
-  dossier (ou du fichier) à rapatrier (décision du 17/12/2026).
+- Explorateur de fichiers (lecture seule) : sur le TDS, pas de `CWD` et `DIR?` limité à
+  la racine : l'utilisateur saisit lui-même le chemin du fichier à rapatrier (décision du
+  17/12/2026) ; racine listée sans distinction dossier / fichier (`is_dir` None).
+  Non validé sur le TDS.
 
 ## DPO7054 (Windows XP)
 
@@ -229,6 +237,19 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   (capture 0,7 s, réglages lus en 0,14 s).
 - `FILESystem:CWD?` = « C:\TekScope\ » (barres inverses) ; `DIR?` : noms seuls, « . » et
   « .. » dans les sous-dossiers ; `FILESystem?` = `DIR?` ; `LDIR?` et `FREESpace?` absents.
+
+## Explorateur de fichiers (DPO7054C et DPO7054)
+
+- Sonde du 17/12/2026 (`essai_liaison.py --sonde-dossiers`, les deux DPO) : `CWD` vers
+  un fichier ou un nom absent -> `*ESR?` = 16, `ALLEv?` « File system error; No such
+  directory », dossier courant inchangé ; vers un dossier -> 0. `DIR?` en 0,01 s.
+  `READFile` d'un dossier : sans réponse (délai dépassé) ; d'un fichier : octets bruts.
+- D'où : dossier ou fichier reconnu en essayant `CWD` sur chaque nom (retour au dossier
+  listé après chaque dossier), `*CLS` à la fin ; dossier courant d'origine rétabli à la
+  fermeture. Commandes envoyées : `CWD?`, `CWD`, `DIR?`, `READFile`, `*ESR?`, `*CLS` seulement
+  (test `test_remote_files`). Fichiers rapatriés sans écraser (`unique_path`), dossier
+  de destination retenu (`options["remote_files_dir"]`).
+- Explorateur non validé sur l'appareil.
 
 ## Non validé sur l'appareil réel
 

@@ -86,6 +86,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.actionSnapshot = action("Capture immédiate", "import",
                                      "Capture l'écran de l'oscilloscope tel qu'il est (zoom, "
                                      "curseurs...), sans attendre de déclenchement (F5)")
+        self.actionFiles = action("Fichiers de l'oscilloscope...", "table",
+                                  "Parcourt les fichiers de l'oscilloscope et en rapatrie "
+                                  "sur le PC (lecture seule)")
         toolbar.addSeparator()
         self.actionOpenSession = action("Ouvrir une séance...", "file",
                                         "Rouvre une séance enregistrée pour l'annoter "

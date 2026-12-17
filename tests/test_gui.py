@@ -412,3 +412,52 @@ def test_ouvrir_une_seance(tmp_path):
     ctrl.open_session(tmp_path / "absent")
     assert "pas une séance" in ctrl.errors[-1]
     dispose(ctrl)
+
+
+def test_explorateur_de_fichiers(tmp_path):
+    """Simulation : liste, entrée dans un dossier, rapatriement, fermeture."""
+    ctrl = make_controller(tmp_path)
+    target = tmp_path / "rapatries"
+    target.mkdir()
+    browsers = []
+
+    def prepare(browser):
+        browser.errors_to = ctrl.errors
+        browser._ask_target = lambda: str(target)
+        browsers.append(browser)
+
+    ctrl._prepare_browser = prepare
+    ctrl.view.actionFiles.trigger()
+    browser = browsers[0]
+    wait_for(lambda: browser.model.rowCount() > 0 and not browser.busy)
+    names = [browser.model.item(r, 0).text() for r in range(browser.model.rowCount())]
+    assert names[:2] == ["TekScope", "Temp"]                 # dossiers d'abord
+    assert browser.model.item(0, 1).text() == "Dossier"
+    assert browser.dialog.address.text() == "C:/"
+
+    browser._on_double_clicked(browser.model.index(0, 0))    # TekScope
+    wait_for(lambda: browser.folder == "C:/TekScope" and not browser.busy)
+    browser.dialog.address.setText("C:/TekScope/Setups")
+    browser.go_typed()
+    wait_for(lambda: browser.folder == "C:/TekScope/Setups" and not browser.busy)
+    browser.dialog.table.selectRow(0)
+    browser.download()
+    wait_for(lambda: not browser.busy and (target / "reglage.set").exists())
+    assert (target / "reglage.set").read_bytes().startswith(b"TRIGGER")
+    browser.download()                                       # même nom : pas d'écrasement
+    wait_for(lambda: (target / "reglage (2).set").exists())
+    wait_for(lambda: not browser.busy)
+    assert ctrl.options["remote_files_dir"] == str(target)
+
+    browser.go_up()
+    wait_for(lambda: browser.folder == "C:/TekScope" and not browser.busy)
+    browser.dialog.table.clearSelection()
+    browser.download()                                       # rien de choisi
+    assert "Choisissez" in ctrl.errors[-1]
+    ctrl.errors.clear()
+
+    browser.dialog.reject()
+    wait_for(lambda: ctrl._browser is None)
+    assert ctrl.errors == []
+    assert ctrl.view.actionFiles.isEnabled()
+    dispose(ctrl)
