@@ -34,7 +34,7 @@ déclenchement, rapatrie l'image de l'écran, l'enregistre et réarme.
   Le pare-feu du PC peut bloquer les réponses (UDP, port 111) : l'adresse saisie à la main
   reste possible. Essai console : `python tools\essai_liaison.py --recherche`.
 - Chaque appareil a sa propre adresse IP, différente de celle du PC, dans le même
-  sous-réseau (par exemple PC 192.168.1.5, oscilloscopes 192.168.1.3 et 192.168.1.16,
+  sous-réseau (par exemple PC 192.168.1.5, oscilloscopes 192.168.1.1, 192.168.1.3 et 192.168.1.16,
   masque 255.255.255.0).
 - Le nom de l'appareil est enregistré dans `index.json` de la séance (« nom_appareil »).
 
@@ -54,7 +54,17 @@ python tools\essai_liaison.py --adresse 22
 python tools\essai_liaison.py --recherche
 python tools\essai_liaison.py --ip 192.168.1.3 --fichiers            (système de fichiers seul)
 python tools\essai_liaison.py --ip 192.168.1.3 --fichiers --dossier "C:/TekScope"
+python tools\essai_liaison.py --ip 192.168.1.3 --diagnostic          (capture pas à pas)
 ```
+
+`--diagnostic` décompose la capture : lecture d'un fichier existant, changement de dossier,
+export de l'écran puis variante `HARDCopy` des anciens firmwares, avec les erreurs de
+l'appareil (`*ESR?`, `ALLEv?`) après chaque commande. Pour un oscilloscope dont la capture
+échoue (TDS 7054).
+
+Anciens firmwares (TDS 7054, FV 2.1.0) : les réponses précédées de leur en-tête
+(« :TRIGGER:A:MODE AUTO ») sont acceptées, et les réglages sont lus par les requêtes que
+l'appareil connaît (`HORizontal:MAIn:SCAle?` à défaut de `HORizontal:MODe:SCAle?`...).
 
 ## Utilisation
 

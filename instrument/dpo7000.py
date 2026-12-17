@@ -209,12 +209,16 @@ GRATICULE_DIVISIONS = 10            # divisions horizontales de la grille
 
 # réglage -> requête ; {ch} remplacé par CH1..CH4. À VALIDER sur l'appareil
 # (tools/essai_liaison.py) : une requête inconnue de l'oscilloscope est écartée.
+# Un tuple : variantes essayées dans l'ordre, la première qui répond est gardée (anciens
+# firmwares : TDS 7054 FV 2.1.0 sans HORizontal:MODe:..., ni ZOOm:ZOOM1:..., 17/12/2026 ;
+# variantes HORizontal:MAIn:SCAle?, HORizontal:RECOrdlength?, ZOOm:STATE? à valider).
 HORIZONTAL_QUERIES = {
-    "scale": "HORizontal:MODe:SCAle?",              # s / division
+    "scale": ("HORizontal:MODe:SCAle?", "HORizontal:MAIn:SCAle?",
+              "HORizontal:SCAle?"),                 # s / division
     "position": "HORizontal:POSition?",             # % de l'écran avant le déclenchement
     "delay_mode": "HORizontal:DELay:MODe?",
     "delay_time": "HORizontal:DELay:TIMe?",         # s
-    "record_length": "HORizontal:MODe:RECOrdlength?",
+    "record_length": ("HORizontal:MODe:RECOrdlength?", "HORizontal:RECOrdlength?"),
 }
 CHANNEL_QUERIES = {
     "displayed": "SELect:{ch}?",
@@ -228,7 +232,7 @@ CHANNEL_QUERIES = {
 # Sur ce firmware, les réglages du zoom sont par voie (ZOOm:ZOOM1:HORizontal:SCAle? et
 # :POSition? restent sans réponse) ; l'échelle verticale y est un facteur de zoom (1.0).
 ZOOM_QUERIES = {
-    "state": "ZOOm:ZOOM1:STATE?",
+    "state": ("ZOOm:ZOOM1:STATE?", "ZOOm:STATE?"),
 }
 ZOOM_CHANNEL_QUERIES = {
     "zoom_h_scale": "ZOOm:ZOOM1:{ch}:HORizontal:SCAle?",        # facteur de zoom (200)
@@ -250,12 +254,22 @@ def any_channel(command: str) -> str:
     return re.sub(r"CH[1-4]", "CH*", command)
 
 
+def strip_header(text: str) -> str:
+    """
+    Réponse sans son en-tête : un oscilloscope en HEADer ON (TDS 7054, FV 2.1.0) répond
+    « :TRIGGER:A:MODE AUTO » au lieu de « AUTO ». Le réglage HEADer n'est pas modifié.
+    """
+    text = text.strip()
+    if text.startswith(":") and " " in text:
+        text = text.split(" ", 1)[1].strip()
+    elif text.startswith("*") and " " in text:     # « *ESR 4 » (commandes communes)
+        text = text.split(" ", 1)[1].strip()
+    return text
+
+
 def _answer(text: str):
     """Réponse de l'oscilloscope : en-tête éventuel retiré, nombre, booléen ou texte."""
-    text = text.strip()
-    if text.startswith(":") and " " in text:        # HEADer ON : « :CH1:SCALE 2.0E-1 »
-        text = text.split(" ", 1)[1].strip()
-    return text.strip('"')
+    return strip_header(text).strip('"')
 
 
 def _number(text):
@@ -297,12 +311,13 @@ def read_state(query) -> dict:
           (vérifié sur les captures du 15/12/2026) ;
         - zoom : « scale » (s/div), « t_left » / « t_right » de la vue zoomée (_zoom_window).
     """
-    def read(command, field):
-        text = query(command)
-        if text is None:
-            return None
-        value = _answer(text)
-        return value if field in _TEXT_FIELDS else _number(value)
+    def read(commands, field):
+        for command in (commands,) if isinstance(commands, str) else commands:
+            text = query(command)
+            if text is not None:
+                value = _answer(text)
+                return value if field in _TEXT_FIELDS else _number(value)
+        return None
 
     horizontal = {k: read(q, k) for k, q in HORIZONTAL_QUERIES.items()}
     zoom = {k: read(q, k) for k, q in ZOOM_QUERIES.items()}
@@ -411,7 +426,7 @@ class DPO7000:
 
     def _query(self, command: str) -> str:
         try:
-            return self._inst.query(command).strip()
+            return strip_header(self._inst.query(command))
         except Exception as error:
             raise InstrumentError(f"Pas de réponse à « {command} » : {error}") from error
 
@@ -448,7 +463,7 @@ class DPO7000:
         previous = self._inst.timeout
         try:
             self._inst.timeout = self.STATE_TIMEOUT_MS
-            return self._inst.query(command).strip()
+            return strip_header(self._inst.query(command))
         except Exception:
             self.unsupported.add(any_channel(command))
             self._flush()

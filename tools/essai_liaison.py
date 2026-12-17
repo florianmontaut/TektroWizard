@@ -17,6 +17,7 @@ distant), puis une acquisition unique : armer et attendre un déclenchement (Ctr
 passer).
 
     python tools\\essai_liaison.py --ip 192.168.1.3 --dossier "C:/TekScope"
+    python tools\\essai_liaison.py --ip 192.168.1.3 --diagnostic   (capture pas à pas)
 """
 import argparse
 import json
@@ -131,6 +132,113 @@ def show_files(scope, folder: str = "") -> None:
             pass
 
 
+def diagnose_capture(scope, remote_file: str) -> None:
+    """
+    Capture pas à pas, pour un firmware où elle échoue (TDS 7054, FV 2.1.0) : erreurs lues
+    après chaque commande (*ESR?, ALLEv?), lecture d'un fichier existant seule, fichier
+    exporté cherché sur le disque, variante HARDCopy (seulement si le port FILE est
+    accepté : sinon STARt imprimerait), dossier courant changé (CWD). Rien n'est modifié
+    sur l'oscilloscope hors de ses fichiers temporaires (effacés), et du port HARDCopy
+    (rétabli).
+    """
+    def query(command, timeout_ms=3000):
+        previous = scope._inst.timeout
+        try:
+            scope._inst.timeout = timeout_ms
+            return scope._query(command)
+        except InstrumentError as error:
+            scope._flush()
+            return f"(sans réponse : {str(error)[:80]})"
+        finally:
+            scope._inst.timeout = previous
+
+    def events():
+        return f"*ESR? = {query('*ESR?')} ; ALLEv? = {query('ALLEv?')}"
+
+    def send(command):
+        try:
+            scope._write(command)
+        except InstrumentError as error:
+            print(f"    {command:<45} ÉCHEC d'envoi : {error}")
+            return
+        print(f"    {command:<45} {events()}")
+
+    def read_file(path, timeout_ms=5000):
+        """Octets de FILESystem:READFile, ou None (délai dépassé)."""
+        previous = scope._inst.timeout
+        try:
+            scope._write(f'FILESystem:READFile "{path}"')
+            scope._inst.timeout = timeout_ms
+            data = scope._read_raw()
+            print(f"    READFile {path} : {len(data)} octets, début {data[:40]!r}")
+            return data
+        except InstrumentError as error:
+            scope._flush()
+            print(f"    READFile {path} : ÉCHEC ({str(error)[:90]})")
+            print(f"    {events()}")
+            return None
+        finally:
+            scope._inst.timeout = previous
+
+    def listing(folder):
+        send(f'FILESystem:CWD "{folder}"')
+        answer = query("FILESystem:DIR?")
+        print(f"    DIR? de {folder} : {answer[:300]}")
+        return answer
+
+    print("\n=== Diagnostic de la capture")
+    print(f"    erreurs en attente au départ : {events()}")
+
+    print("\n--- 1. Lecture d'un fichier existant (READFile seul)")
+    read_file("C:/AUTOEXEC.BAT")
+
+    print("\n--- 2. Changement de dossier (CWD, sans CWD?)")
+    root = listing("C:/")
+    tekscope = listing("C:/TekScope")
+    print("    CWD change le contenu de DIR? : "
+          + ("OUI" if tekscope != root else "NON (même liste)"))
+    listing("C:/")
+
+    print("\n--- 3. Export de l'écran (EXPort), erreurs après chaque commande")
+    folder = remote_file.rsplit("/", 1)[0]
+    path = f"{remote_file}.png"
+    send(f'FILESystem:MKDir "{folder}"')
+    for command in ("EXPort:FORMat PNG", "EXPort:VIEW FULLSCREEN",
+                    f'EXPort:FILEName "{path}"', "EXPort STARt"):
+        send(command)
+    print(f"    *OPC? = {query('*OPC?', 20000)}")
+    name = path.rsplit("/", 1)[1]
+    exported = name.upper() in listing(folder).upper()
+    print(f"    fichier {name} créé : {'OUI' if exported else 'NON'}")
+    if exported:
+        read_file(path, 20000)
+        send(f'FILESystem:DELEte "{path}"')
+
+    print("\n--- 4. Variante HARDCopy (anciens firmwares)")
+    port = query("HARDCopy:PORT?")
+    print(f"    HARDCopy:PORT? = {port}")
+    if port.startswith("(sans"):
+        print("    HARDCopy inconnu : variante abandonnée")
+    else:
+        hc_path = f"{remote_file}_hc.png"
+        send("HARDCopy:PORT FILE")
+        if query("HARDCopy:PORT?").upper().startswith("FILE"):
+            for command in ("HARDCopy:FORMat PNG", f'HARDCopy:FILEName "{hc_path}"',
+                            "HARDCopy STARt"):
+                send(command)
+            print(f"    *OPC? = {query('*OPC?', 20000)}")
+            hc_name = hc_path.rsplit("/", 1)[1]
+            created = hc_name.upper() in listing(folder).upper()
+            print(f"    fichier {hc_name} créé : {'OUI' if created else 'NON'}")
+            if created:
+                read_file(hc_path, 20000)
+                send(f'FILESystem:DELEte "{hc_path}"')
+        else:
+            print("    port FILE refusé : pas de HARDCopy STARt (il imprimerait)")
+        send(f"HARDCopy:PORT {port}")          # port d'origine rétabli
+    listing("C:/")
+
+
 def search(host: str = "") -> int:
     """Recherche (diffusion sur chaque carte du PC, plus host s'il est donné)."""
     print("Cartes du PC :", ", ".join(discovery.local_addresses()) or "aucune")
@@ -167,6 +275,9 @@ def main(argv=None) -> int:
     parser.add_argument("--fichiers", action="store_true",
                         help="étape « système de fichiers » seule (identification "
                              "comprise), sans capture ni acquisition")
+    parser.add_argument("--diagnostic", action="store_true",
+                        help="capture pas à pas (erreurs après chaque commande, lecture "
+                             "de fichier seule, variante HARDCopy), sans le reste")
     parser.add_argument("--fichier-distant", default=DEFAULT_REMOTE_FILE,
                         help="fichier temporaire sur le disque de l'oscilloscope")
     parser.add_argument("--sortie", default="essai_capture",
@@ -191,6 +302,9 @@ def main(argv=None) -> int:
         step("Identification (*IDN?)", scope.identify)
         if args.fichiers:
             show_files(scope, args.dossier)
+            return 0
+        if args.diagnostic:
+            diagnose_capture(scope, args.fichier_distant)
             return 0
         step("Mode de déclenchement (TRIGger:A:MODe?)", scope.trigger_mode)
         step("État d'acquisition (ACQuire:STOPAfter?, ACQuire:STATE?)",

@@ -149,10 +149,28 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   `winipcfg` et `arp -a` du PC) ; réglée par la valeur chaîne `NetworkAddress` =
   `020000000017` dans `HKLM\System\CurrentControlSet\Services\Class\Net\<carte>`
   (16/12/2026, ping OK). Adresse IP 192.168.1.3 (PC passé en 192.168.1.5).
-- Commandes de capture (`EXPort`, `FILESystem:READFile`) non essayées sur ce firmware.
-- Explorateur de fichiers distant prévu (lecture seule, rapatriement) : réponses de
-  `FILESystem:CWD?`, `DIR?`, `LDIR?`, `FREESpace?` à relever d'abord sur le DPO et le TDS
-  (`essai_liaison.py --fichiers [--dossier ...]`).
+- Essai du 17/12/2026 (TDS7054, série B010553, FV 2.1.0) : HEADer ON, réponses
+  « :TRIGGER:A:MODE AUTO » (cassait `is_triggered`, `trigger_mode`, `is_single`) : en-tête
+  retiré de toutes les réponses (`strip_header`, dans `_query` / `_optional_query`), sans
+  envoyer HEADer OFF. Sans réponse : `HORizontal:MODe:SCAle?`, `:RECOrdlength?`,
+  `ZOOm:ZOOM1:STATE?` -> variantes en tuple dans `HORIZONTAL_QUERIES` / `ZOOM_QUERIES`
+  (`HORizontal:MAIn:SCAle?`, `HORizontal:SCAle?`, `HORizontal:RECOrdlength?`,
+  `ZOOm:STATE?`), essayées dans l'ordre ; non validées. `FILESystem:CWD?`, `LDIR?`,
+  `FREESpace?` absents ; `DIR?` répond (noms seuls, avec en-tête).
+- Capture en échec (délai VISA dépassé à la lecture du fichier, `ALLEv?` : événements en
+  attente). Hypothèses : `EXPort` inconnu (anciens firmwares : `HARDCopy PORT FILE`) ou
+  `READFile` inconnu. `essai_liaison.py --diagnostic` (`diagnose_capture`) décompose :
+  READFile d'un fichier existant, effet de CWD sur DIR?, EXPort pas à pas puis HARDCopy,
+  `*ESR?` / `ALLEv?` après chaque commande. Résultats à relever.
+- Explorateur de fichiers distant prévu (lecture seule, rapatriement), après le
+  diagnostic : sur le TDS, chemin suivi par l'application (pas de `CWD?`).
+
+## DPO7054 (Windows XP)
+
+- Série B054787, FV 5.3.5 Build 22, 192.168.1.1. Essai du 17/12/2026 : tout fonctionne
+  (capture 0,7 s, réglages lus en 0,14 s).
+- `FILESystem:CWD?` = « C:\TekScope\ » (barres inverses) ; `DIR?` : noms seuls, « . » et
+  « .. » dans les sous-dossiers ; `FILESystem?` = `DIR?` ; `LDIR?` et `FREESpace?` absents.
 
 ## Non validé sur l'appareil réel
 

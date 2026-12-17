@@ -267,3 +267,35 @@ def test_liaison_lan():
     scope = dpo7000.open_instrument(dpo7000.LINK_LAN, host="192.168.1.16")
     assert isinstance(scope, DPO7000) and scope.resource == full
     assert dpo7000.open_instrument(dpo7000.LINK_GPIB, 22).resource == "GPIB0::22::INSTR"
+
+
+@pytest.mark.parametrize("text, expected", [
+    (":TRIGGER:A:MODE AUTO\n", "AUTO"), ("NORMAL", "NORMAL"), ("*ESR 4", "4"),
+    (':CH1:LABEL:NAME "Vds"', '"Vds"'), ("1.0E-3", "1.0E-3"), (":ACQUIRE:STATE 0", "0")])
+def test_en_tete_retire(text, expected):
+    assert dpo7000.strip_header(text) == expected
+
+
+def test_oscilloscope_en_header_on():
+    """TDS 7054 (FV 2.1.0) : réponses précédées de leur en-tête."""
+    resource = FakeResource({"TRIGGER:A:MODE?": ":TRIGGER:A:MODE NORMAL",
+                             "ACQUIRE:STATE?": ":ACQUIRE:STATE 0",
+                             "ACQUIRE:STOPAFTER?": ":ACQUIRE:STOPAFTER SEQUENCE"})
+    scope = scope_with(resource)
+    assert scope.trigger_mode() == "NORMAL"
+    assert scope.is_triggered() and scope.is_single()
+
+
+def test_requetes_des_anciens_firmwares():
+    """TDS 7054 : ni HORizontal:MODe:*, ni ZOOm:ZOOM1:STATE? ; variantes essayées."""
+    answers = dict(STATE)
+    for old in ("HORIZONTAL:MODE:SCALE?", "HORIZONTAL:MODE:RECORDLENGTH?"):
+        answers.pop(old, None)
+    answers.update({"HORIZONTAL:MAIN:SCALE?": ":HORIZONTAL:MAIN:SCALE 2.0E-6",
+                    "HORIZONTAL:RECORDLENGTH?": "5000", "ZOOM:STATE?": "0"})
+    asked = []
+    state = dpo7000.read_state(lambda c: asked.append(c) or answers.get(c.upper()))
+    assert state["horizontal"]["scale"] == 2e-6
+    assert state["horizontal"]["record_length"] == 5000
+    assert state["zoom"]["state"] == "0"
+    assert "HORizontal:SCAle?" not in asked              # arrêt à la première réponse
