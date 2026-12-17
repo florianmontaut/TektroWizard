@@ -18,10 +18,12 @@ passer).
 
     python tools\\essai_liaison.py --ip 192.168.1.3 --dossier "C:/TekScope"
     python tools\\essai_liaison.py --ip 192.168.1.3 --diagnostic   (capture pas à pas)
+    python tools\\essai_liaison.py --ip 192.168.1.16 --sonde-dossiers   (dossier ou fichier ?)
 """
 import argparse
 import json
 import pathlib
+import re
 import sys
 import time
 
@@ -163,6 +165,119 @@ def show_files(scope, folder: str = "") -> None:
             scope._write(f"FILESystem:CWD {start_dir}")
         except InstrumentError:
             pass
+
+
+def probe_folders(scope, folder: str = "C:/") -> None:
+    """
+    Explorateur distant : comment distinguer un dossier d'un fichier, DIR? ne donnant que
+    des noms (DPO7054C, DPO7054, TDS 7054). Entrée (CWD) dans un dossier, un fichier et
+    un nom inexistant pris dans « folder » : *ESR?, ALLEv?, CWD?, début de DIR? et son
+    temps de réponse (un dossier commence par « . »). Puis READFile d'un dossier et d'un
+    petit fichier, délai court. Lecture seule : changements de dossier et lectures ;
+    dossier courant d'origine rétabli.
+    """
+    def query(command, timeout_ms=3000):
+        """(réponse ou None, durée en s)."""
+        previous = scope._inst.timeout
+        start = time.monotonic()
+        try:
+            scope._inst.timeout = timeout_ms
+            return scope._query(command), time.monotonic() - start
+        except InstrumentError:
+            scope._flush()
+            return None, time.monotonic() - start
+        finally:
+            scope._inst.timeout = previous
+
+    def events():
+        esr, _ = query("*ESR?")
+        allev, _ = query("ALLEv?")
+        return f"*ESR? = {esr} ; ALLEv? = {allev}"
+
+    def cwd(path):
+        try:
+            scope._write(f'FILESystem:CWD "{path}"')
+        except InstrumentError as error:
+            print(f'    CWD "{path}" : ÉCHEC à l\'envoi ({error})')
+            return
+        print(f'    CWD "{path}" -> {events()}')
+
+    def listing(label):
+        answer, seconds = query("FILESystem:DIR?")
+        if answer is None:
+            print(f"    DIR? ({label}) : sans réponse après {seconds:.2f} s")
+            return []
+        names = re.findall(r'"([^"]*)"', answer)
+        shown = ", ".join(names[:8]) + (" ..." if len(names) > 8 else "")
+        print(f"    DIR? ({label}) : {len(names)} noms en {seconds:.2f} s, commence par "
+              f"« . » : {'OUI' if names[:1] == ['.'] else 'NON'} : {shown}")
+        return names
+
+    def read_file(path):
+        previous = scope._inst.timeout
+        start = time.monotonic()
+        try:
+            scope._write(f'FILESystem:READFile "{path}"')
+            scope._inst.timeout = 3000
+            data = scope._read_raw()
+            print(f"    READFile {path} : {len(data)} octets en "
+                  f"{time.monotonic() - start:.2f} s, début {data[:40]!r}")
+        except InstrumentError as error:
+            scope._flush()
+            print(f"    READFile {path} : sans réponse après "
+                  f"{time.monotonic() - start:.2f} s ({str(error)[:60]})")
+        finally:
+            scope._inst.timeout = previous
+        print(f"    {events()}")
+
+    def join(base, name):
+        return base if not name else base.rstrip("/\\") + "/" + name
+
+    print("\n=== Sonde des dossiers (lecture seule)")
+    print(f"    erreurs en attente au départ : {events()}")
+    original, _ = query("FILESystem:CWD?")
+    print(f"    dossier courant d'origine : {original}")
+    folder = folder or "C:/"
+
+    print(f"\n--- Contenu de {folder}")
+    cwd(folder)
+    names = [n for n in listing(folder) if n not in (".", "..")]
+    known_dirs = ("TekScope", "Temp", "temp", "Windows", "WINDOWS", "Users", "Tektronix")
+    directory = next((n for n in known_dirs if n in names), None) or next(
+        (n for n in names if "." not in n), None)
+    small = (".txt", ".ini", ".xml", ".bat", ".set", ".log", ".reg")
+    file = next((n for n in names if n.lower().endswith(small)), None) or next(
+        (n for n in names if "." in n), None)
+    missing = "TektroWizard_inexistant"
+    print(f"    choisis : dossier {directory!r}, fichier {file!r}, inexistant {missing!r}")
+
+    for label, name in (("dossier", directory), ("fichier", file),
+                        ("nom inexistant", missing)):
+        if not name:
+            print(f"\n--- Entrée dans un {label} : aucun dans ce dossier")
+            continue
+        target = join(folder, name)
+        print(f"\n--- Entrée dans un {label} : {target}")
+        cwd(target)
+        answer, _ = query("FILESystem:CWD?")
+        print(f"    CWD? = {answer}")
+        listing(label)
+        cwd(folder)                           # retour au dossier de départ
+
+    print("\n--- Lecture d'un dossier et d'un fichier (READFile, délai 3 s)")
+    if directory:
+        read_file(join(folder, directory))
+    if file:
+        read_file(join(folder, file))
+
+    print("\n--- Dossier courant d'origine rétabli")
+    if original:
+        try:
+            scope._write(f"FILESystem:CWD {original}")
+        except InstrumentError as error:
+            print(f"    ÉCHEC : {error}")
+    answer, _ = query("FILESystem:CWD?")
+    print(f"    CWD? = {answer}")
 
 
 def diagnose_capture(scope, remote_file: str, output: str = "essai_capture") -> None:
@@ -323,6 +438,9 @@ def main(argv=None) -> int:
     parser.add_argument("--fichiers", action="store_true",
                         help="étape « système de fichiers » seule (identification "
                              "comprise), sans capture ni acquisition")
+    parser.add_argument("--sonde-dossiers", action="store_true",
+                        help="explorateur : distinguer dossiers et fichiers (CWD, DIR?, "
+                             "READFile) dans --dossier (C:/ par défaut), sans le reste")
     parser.add_argument("--diagnostic", action="store_true",
                         help="capture pas à pas (erreurs après chaque commande, lecture "
                              "de fichier seule, variante HARDCopy), sans le reste")
@@ -350,6 +468,9 @@ def main(argv=None) -> int:
         step("Identification (*IDN?)", scope.identify)
         if args.fichiers:
             show_files(scope, args.dossier)
+            return 0
+        if args.sonde_dossiers:
+            probe_folders(scope, args.dossier or "C:/")
             return 0
         if args.diagnostic:
             diagnose_capture(scope, args.fichier_distant, args.sortie)
