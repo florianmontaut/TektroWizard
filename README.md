@@ -131,4 +131,7 @@ captures\2026-12-15_143012\
 build_exe.bat
 ```
 
-Le résultat est `dist\TektroWizard.exe`, un seul fichier à diffuser.
+Le résultat est le dossier `dist\TektroWizard\` (`TektroWizard.exe` et son dossier
+`_internal`) : c'est le dossier entier qui se copie ou se zippe, le .exe seul ne démarre
+pas. Il démarre bien plus vite qu'un .exe unique, qui se décompresse à chaque lancement
+(option `--onedir` de qtsocle 0.2).

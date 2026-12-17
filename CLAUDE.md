@@ -27,7 +27,9 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Socle commun **qtsocle** (dépôt voisin, installé par `pip install -e ..\qtsocle`) :
   thème, icônes, fenêtre d'options, démarrage, chemins, construction de l'exécutable.
   Ne pas recopier son code ici : une correction du socle se fait dans qtsocle.
-- Lancer : `python main.py`. Tests : `python -m pytest tests`. Exécutable : `build_exe.bat`.
+- Lancer : `python main.py`. Tests : `python -m pytest tests`. Exécutable : `build_exe.bat`
+  (`--onedir`, qtsocle 0.2 : dossier `dist\TektroWizard\`, démarrage rapide ; le .exe
+  unique se décompressait à chaque lancement, démarrage très lent, 17/12/2026).
 
 ## Architecture
 
