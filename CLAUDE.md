@@ -270,8 +270,8 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Essais du 18/12/2026, tous sur le **DPO7054C** (Windows 7) : fichiers de 61 Mo et moins
   rapatriés, premier morceau en moins d'une seconde, 43,5 Mo/s ; 71 Mo, CSV de 90 à
   400 Mo, H5 de 97 Mo : aucun octet (120 s puis 30 s), `ALLEv?` vide. Seuil, pas délai :
-  limite probable de 64 Mio (67,1 Mo) de READFile, non prouvée (fichier entre 62 et 70 Mo
-  à essayer). READFile n'a ni position ni longueur, et `LDIR?` manque (taille inconnue
+  limite de 64 Mio (67 108 864 octets) de READFile, encadrée le même jour : 66 391 365
+  octets rapatriés (54,5 Mo en 1 s, 47 Mo/s), 67 807 196 octets refusés. READFile n'a ni position ni longueur, et `LDIR?` manque (taille inconnue
   avant lecture) : au-delà, partage de fichiers Windows. Premier délai 15 s
   (`FILE_FIRST_TIMEOUT_MS`), message « fichier probablement trop gros »
   (`FILE_LIMIT_TEXT`) quand rien n'est arrivé.

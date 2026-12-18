@@ -717,7 +717,9 @@ class DPO7000:
     # même en 120 s : délai court, pour ne pas attendre en vain (un morceau de 1 Mo en
     # GPIB : quelques secondes)
     FILE_FIRST_TIMEOUT_MS = 15000
-    FILE_LIMIT_TEXT = "64 Mio (67 Mo) environ"     # limite probable de READFile
+    # limite de READFile sur le DPO7054C (18/12/2026) : 66 391 365 octets lus,
+    # 67 807 196 refusés, 64 Mio = 67 108 864 entre les deux
+    FILE_LIMIT_TEXT = "64 Mio (67,1 Mo)"
     FILE_TIMEOUT_MS = 10000         # puis de chaque morceau suivant
     FILE_CHUNK = 1024 * 1024
 
