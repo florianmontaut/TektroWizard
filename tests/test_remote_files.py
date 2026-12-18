@@ -192,3 +192,23 @@ def test_lecture_annulee_simulee():
     with pytest.raises(ReadCancelled):
         scope.fs_read_to("C:/TekScope/Waveforms/longue.csv", bytearray().extend,
                          cancelled=lambda: True)
+
+
+def test_noms_accentues():
+    """DPO7054 XP : « é » envoyé en 0xE9 (Windows-1252) ; PyVISA décodait en ascii."""
+    from instrument.dpo7000 import scope_text, to_scope
+    received = b"Essai \xe9t\xe9 \x80 \x81".decode("latin-1")   # tel que lu en latin-1
+    name = scope_text(received)
+    assert name.startswith("Essai été €")
+    assert to_scope(name).encode("latin-1") == b"Essai \xe9t\xe9 \x80 \x81"  # sans perte
+    resource = FakeDPO()
+    TREE["C:/TekScope"].append("R\xe9sultats")                   # 0xE9 lu en latin-1
+    TREE["C:/TekScope/R\xe9sultats"] = [".", ".."]
+    try:
+        files = RemoteFiles(scope_with(resource))
+        files.open()
+        assert Entry("Résultats", True) in files.list()
+        assert 'FILESystem:CWD "C:/TekScope/R\xe9sultats"' in resource.sent
+    finally:
+        TREE["C:/TekScope"].remove("R\xe9sultats")
+        del TREE["C:/TekScope/R\xe9sultats"]

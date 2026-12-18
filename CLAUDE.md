@@ -121,6 +121,13 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   au-dessus du centre), `t_left` / `t_right` (temps aux bords de la grille). Requête sans
   réponse : délai court (2 s), écartée pour la suite de la séance (`unsupported`),
   liaison resynchronisée. Sert à numériser les courbes sans lire les textes de l'écran.
+- **Gestionnaire VISA jamais fermé** (`DPO7000.close`, `gpib_addresses`) : PyVISA n'en
+  a qu'un pour tout le programme, le fermer coupe toutes les liaisons ouvertes. Plantage
+  du 18/12/2026 (`0xc0000374`, corruption mémoire) : « Tester la liaison » sur une
+  mauvaise adresse fermait le gestionnaire pendant une lecture de l'explorateur fermé.
+  **Une seule liaison à la fois** : explorateur fermé pendant une lecture ->
+  `MainController._closing_browser`, compté dans `busy` (actions de liaison grisées)
+  jusqu'au signal `FileBrowser.disposed`.
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
 - Séance toujours présente (`MainController._set_session`) : vide au lancement, avec les
@@ -260,6 +267,10 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   de N s. Fenêtre fermée pendant une lecture : explorateur détruit à la fin de la tâche
   (`FileBrowser.dispose`) ; fermeture de l'application : attente de la tâche
   (`FileBrowser.wait`). Gros fichiers non validés sur l'appareil.
+- Noms accentués (18/12/2026, DPO7054 XP, dossier « Screen Captures ») : `DIR?` envoie
+  « é » en 0xE9 (Windows-1252) ; PyVISA décodait en ascii (« 'ascii' codec can't
+  decode byte 0xe9 »). Liaison en latin-1 (`DPO7000.open`), noms convertis par
+  `scope_text` / `to_scope` (cp1252 avec surrogateescape : sans perte). Non validé.
 - Icônes du système selon l'extension (`FileIcons` : `QFileIconProvider` sur un fichier
   vide de même extension, créé une fois dans un `QTemporaryDir`). Non vérifié sous Windows.
 

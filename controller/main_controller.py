@@ -58,6 +58,7 @@ class MainController(QtCore.QObject):
         self._snapshot: WatchWorker | None = None    # capture immédiate hors surveillance
         self._search: SearchWorker | None = None     # recherche des oscilloscopes
         self._browser: FileBrowser | None = None     # explorateur des fichiers
+        self._closing_browser: FileBrowser | None = None  # fermé, lecture pas finie
         self.devices = DeviceList.from_list(self.options.get("devices"))
         self._filling = False                        # champs remplis depuis la liste
         self.capture_method = ""                     # EXPort / HARDCopy, dernière liaison
@@ -441,7 +442,9 @@ class MainController(QtCore.QObject):
 
     @property
     def busy(self) -> bool:
-        return any(w is not None for w in (self._worker, self._snapshot, self._search))
+        """Une liaison est ouverte (une seule à la fois : voir DPO7000.close)."""
+        return any(w is not None for w in (self._worker, self._snapshot, self._search,
+                                           self._closing_browser))
 
     def toggle_watch(self):
         if self.watching:
@@ -489,7 +492,8 @@ class MainController(QtCore.QObject):
             self._worker.request_snapshot()
             self._status("Capture immédiate demandée...")
             return
-        if self._snapshot is not None or self._search is not None:
+        if (self._snapshot is not None or self._search is not None
+                or self._closing_browser is not None):
             return
         watch = self.watch_settings()
         try:
@@ -630,7 +634,8 @@ class MainController(QtCore.QObject):
         v = self.view
         v.actionWatch.setText("Arrêter" if self.watching else "Démarrer")
         theme.set_action_icon(v.actionWatch, "stop" if self.watching else "play")
-        idle = self._snapshot is None and self._search is None
+        idle = (self._snapshot is None and self._search is None
+                and self._closing_browser is None)
         v.actionWatch.setEnabled(idle)
         v.actionSnapshot.setEnabled(idle)
         v.actionTestLink.setEnabled(not self.busy)
@@ -793,8 +798,22 @@ class MainController(QtCore.QObject):
 
     def _on_browser_closed(self, _result):
         browser, self._browser = self._browser, None
-        if browser is not None:
-            browser.dispose()           # après la lecture en cours, s'il y en a une
+        if browser is None:
+            return
+        if browser.busy:
+            # lecture pas finie (premier morceau d'un gros fichier : jusqu'à 2 min) :
+            # pas d'autre liaison avant sa fin
+            self._closing_browser = browser
+            browser.disposed.connect(self._on_browser_disposed)
+            self._status("Arrêt du rapatriement en cours...", 0)
+            self._update_actions()
+        browser.dispose()               # après la lecture en cours, s'il y en a une
+
+    def _on_browser_disposed(self):
+        self._closing_browser = None
+        if not self._closed:
+            self._status("Rapatriement arrêté.")
+            self._update_actions()
 
     def _ask_folder(self) -> str:
         """Dossier de séance choisi (remplacé dans les tests)."""
@@ -854,9 +873,10 @@ class MainController(QtCore.QObject):
 
     def _on_closing(self):
         self._closed = True
-        browser = self._browser
+        if self._browser is not None:
+            self._browser.dialog.reject()           # lecture en cours : arrêtée
+        browser = self._closing_browser
         if browser is not None:
-            browser.dialog.reject()                 # lecture en cours : arrêtée
             # le fil ne doit pas être détruit en marche : attente de sa fin (au pire,
             # celle du premier morceau d'un gros fichier)
             browser.wait(dpo7000.DPO7000.FILE_FIRST_TIMEOUT_MS + 5000)

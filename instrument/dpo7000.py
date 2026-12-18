@@ -83,6 +83,21 @@ class InstrumentError(Exception):
     pass
 
 
+def scope_text(text: str) -> str:
+    """
+    Texte reçu de l'oscilloscope (décodé en latin-1) -> texte lisible : les noms de
+    fichiers sont en Windows-1252 (« é » = 0xE9, « € » = 0x80). Les octets que
+    Windows-1252 ne définit pas sont gardés tels quels (surrogateescape) : to_scope
+    rend exactement les octets d'origine.
+    """
+    return text.encode("latin-1").decode("cp1252", "surrogateescape")
+
+
+def to_scope(text: str) -> str:
+    """Inverse de scope_text : texte à envoyer (encodé ensuite en latin-1 par PyVISA)."""
+    return text.encode("cp1252", "surrogateescape").decode("latin-1")
+
+
 class ReadCancelled(InstrumentError):
     """Lecture d'un fichier arrêtée à la demande de l'utilisateur."""
 
@@ -408,6 +423,9 @@ class DPO7000:
             self._inst.chunk_size = self.CHUNK_SIZE
             self._inst.write_termination = "\n"
             self._inst.read_termination = "\n"
+            # latin-1 : tout octet passe, sans perte (noms de fichiers accentués, voir
+            # scope_text) ; PyVISA décode en ascii par défaut
+            self._inst.encoding = "latin-1"
             self._inst.clear()                # vide une réponse restée en attente
         except Exception as error:
             self.close()
@@ -437,11 +455,10 @@ class DPO7000:
                 self._inst.close()
             except Exception:
                 pass
-        if self._rm is not None:
-            try:
-                self._rm.close()
-            except Exception:
-                pass
+        # Le gestionnaire VISA n'est PAS fermé : PyVISA n'en a qu'un pour tout le
+        # programme, et le fermer coupe toutes les liaisons ouvertes, y compris celle
+        # d'un autre fil en pleine lecture (corruption mémoire, 0xc0000374, 18/12/2026).
+        # PyVISA le ferme lui-même à la sortie.
         self._inst = self._rm = None
 
     def __enter__(self):
@@ -702,7 +719,7 @@ class DPO7000:
     def fs_current(self) -> str | None:
         """Dossier courant (FILESystem:CWD?), None si l'oscilloscope ne le connaît pas."""
         answer = self._optional_query("FILESystem:CWD?")
-        return None if answer is None else answer.strip().strip('"')
+        return None if answer is None else scope_text(answer.strip().strip('"'))
 
     def fs_change(self, path: str) -> bool:
         """
@@ -710,7 +727,7 @@ class DPO7000:
         directory » : fichier ou nom inexistant, dossier courant inchangé ; validé sur les
         DPO7054C et DPO7054 le 18/12/2026) ou s'il ne connaît pas CWD (TDS 7054).
         """
-        self._write(f'FILESystem:CWD "{path}"')
+        self._write(f'FILESystem:CWD "{to_scope(path)}"')
         try:
             esr = int(float(self._query("*ESR?")))
         except ValueError:
@@ -719,7 +736,8 @@ class DPO7000:
 
     def fs_list(self) -> list[str]:
         """Noms du dossier courant (FILESystem:DIR?), « . » et « .. » compris."""
-        return re.findall(r'"([^"]*)"', self._query("FILESystem:DIR?"))
+        return [scope_text(name) for name in
+                re.findall(r'"([^"]*)"', self._query("FILESystem:DIR?"))]
 
     def fs_read(self, path: str, timeout_ms: int | None = None) -> bytes:
         """Octets d'un fichier (FILESystem:READFile) ; sans réponse : InstrumentError."""
@@ -738,7 +756,7 @@ class DPO7000:
         cancelled() vrai : liaison remise à zéro, ReadCancelled. Renvoie le nombre
         d'octets. Échec : InstrumentError disant combien d'octets étaient arrivés.
         """
-        self._write(f'FILESystem:READFile "{path}"')
+        self._write(f'FILESystem:READFile "{to_scope(path)}"')
         previous = (self._inst.timeout, self._inst.read_termination)
         start = time.monotonic()
         total = 0

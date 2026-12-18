@@ -531,8 +531,16 @@ def test_explorateur_gros_fichiers(tmp_path):
     wait_for(lambda: browser.busy)
     browser.dialog.reject()
     assert ctrl._browser is None and browser._dispose_when_idle
+    # une seule liaison à la fois : rien d'autre tant que la lecture n'est pas finie
+    assert ctrl.busy
+    for action in (ctrl.view.actionFiles, ctrl.view.actionTestLink,
+                   ctrl.view.actionWatch, ctrl.view.actionSnapshot, ctrl.view.actionSearch):
+        assert not action.isEnabled()
+    ctrl.capture_now()
+    assert ctrl._snapshot is None
     release.set()
-    wait_for(lambda: not browser._dispose_when_idle)
+    wait_for(lambda: ctrl._closing_browser is None)
     assert list(target.iterdir()) == []
-    assert ctrl.view.actionFiles.isEnabled()
+    assert not ctrl.busy
+    assert ctrl.view.actionFiles.isEnabled() and ctrl.view.actionTestLink.isEnabled()
     dispose(ctrl)

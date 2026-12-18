@@ -451,3 +451,17 @@ def test_reglages_apres_capture_hardcopy():
     assert scope.scope_state()["horizontal"]["scale"] == 2e-7
     assert "HORizontal:MAIn:SCAle?" in resource.sent
     assert "HORizontal:MODe:SCAle?" not in resource.sent
+
+
+def test_gestionnaire_visa_jamais_ferme():
+    """PyVISA n'a qu'un gestionnaire : le fermer couperait les autres liaisons."""
+    class Manager:
+        closed = False
+
+        def close(self):
+            self.closed = True
+
+    scope = scope_with(FakeResource())
+    scope._rm = manager = Manager()
+    scope.close()
+    assert not manager.closed and scope._inst is None

@@ -104,6 +104,7 @@ class FileBrowser(QtCore.QObject):
     """Relie la fenêtre (view.file_browser) et les fichiers de l'oscilloscope."""
 
     downloaded = QtCore.pyqtSignal(list)        # chemins écrits sur le PC
+    disposed = QtCore.pyqtSignal()              # tâche finie, explorateur détruit
 
     def __init__(self, dialog, opener, target_dir: str, parent=None):
         super().__init__(parent)
@@ -319,6 +320,7 @@ class FileBrowser(QtCore.QObject):
             self._dispose_when_idle = True
             return
         self._dispose_when_idle = False
+        self.disposed.emit()
         self.dialog.deleteLater()
         self.deleteLater()
 

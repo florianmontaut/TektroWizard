@@ -144,11 +144,7 @@ def gpib_addresses() -> list[int]:
         resources = rm.list_resources("GPIB?*::INSTR")
     except Exception:
         resources = ()
-    finally:
-        try:
-            rm.close()
-        except Exception:
-            pass
+    # rm non fermé : gestionnaire partagé par tout le programme (voir DPO7000.close)
     addresses = []
     for resource in resources:
         parts = resource.split("::")
