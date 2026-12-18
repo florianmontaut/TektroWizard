@@ -540,6 +540,7 @@ def test_explorateur_gros_fichiers(tmp_path):
     assert ctrl._snapshot is None
     release.set()
     wait_for(lambda: ctrl._closing_browser is None)
+    assert ctrl.errors == []        # fenêtre fermée : pas de boîte (plantage sinon)
     assert list(target.iterdir()) == []
     assert not ctrl.busy
     assert ctrl.view.actionFiles.isEnabled() and ctrl.view.actionTestLink.isEnabled()

@@ -128,6 +128,10 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   **Une seule liaison à la fois** : explorateur fermé pendant une lecture ->
   `MainController._closing_browser`, compté dans `busy` (actions de liaison grisées)
   jusqu'au signal `FileBrowser.disposed`.
+  Fenêtre fermée pendant une lecture : aucune boîte de message ensuite
+  (`FileBrowser._error`). La boîte, enfant de la fenêtre, laissait passer la fin de la
+  tâche dans sa boucle d'attente, donc `dispose` : fenêtre détruite sous la boîte,
+  fermeture instantanée du logiciel (18/12/2026, DPO7054C).
 - Pas de récupération des courbes (`CURVe?`) : trop de points pour le débit du GPIB.
   Les événements pendant un transfert sont perdus, c'est accepté.
 - Séance toujours présente (`MainController._set_session`) : vide au lancement, avec les
@@ -278,7 +282,8 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
 - Noms accentués (18/12/2026, DPO7054C, dossier « Screen Captures ») : `DIR?` envoie
   « é » en 0xE9 (Windows-1252) ; PyVISA décodait en ascii (« 'ascii' codec can't
   decode byte 0xe9 »). Liaison en latin-1 (`DPO7000.open`), noms convertis par
-  `scope_text` / `to_scope` (cp1252 avec surrogateescape : sans perte). Non validé.
+  `scope_text` / `to_scope` (cp1252 avec surrogateescape : sans perte). Validé par
+  l'utilisateur (18/12/2026).
 - Icônes du système selon l'extension (`FileIcons` : `QFileIconProvider` sur un fichier
   vide de même extension, créé une fois dans un `QTemporaryDir`). Non vérifié sous Windows.
 

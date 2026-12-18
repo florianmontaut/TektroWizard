@@ -331,6 +331,14 @@ class FileBrowser(QtCore.QObject):
             self._task.wait(timeout_ms)
 
     def _error(self, text: str) -> None:
+        """
+        Message d'erreur, sauf fenêtre déjà fermée : la boîte aurait la fenêtre pour
+        parent, et sa boucle d'attente laisserait passer la fin de la tâche, donc dispose
+        (deleteLater) : fenêtre et explorateur détruits sous la boîte encore ouverte,
+        plantage (18/12/2026, fermeture pendant un rapatriement).
+        """
+        if self._dispose_when_idle:
+            return
         if self.errors_to is not None:
             self.errors_to.append(text)
             return
