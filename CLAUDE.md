@@ -256,10 +256,10 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   fermeture. Commandes envoyées : `CWD?`, `CWD`, `DIR?`, `READFile`, `*ESR?`, `*CLS` seulement
   (test `test_remote_files`). Fichiers rapatriés sans écraser (`unique_path`), dossier
   de destination retenu (`options["remote_files_dir"]`).
-- Explorateur validé par l'utilisateur sur le DPO7054 XP (18/12/2026) : navigation,
-  types, rapatriement. Fichier CSV de plus de 100 Mo : délai VISA dépassé (lecture d'un
+- Explorateur validé par l'utilisateur sur le DPO7054 XP et le DPO7054C (18/12/2026) :
+  navigation, types, rapatriement. Fichier CSV de plus de 100 Mo : délai VISA dépassé (lecture d'un
   bloc, 10 s). D'où `fs_read_to` : lecture par morceaux de 1 Mo (`visalib.read`, comme
-  `read_raw` de PyVISA), premier morceau `FILE_FIRST_TIMEOUT_MS` (120 s, puis 30 s : l'appareil
+  `read_raw` de PyVISA), premier morceau `FILE_FIRST_TIMEOUT_MS` (120 s, puis 15 s : l'appareil
   prépare peut-être tout le fichier avant d'envoyer), suivants `FILE_TIMEOUT_MS` (10 s) ;
   écrit au fil de l'eau dans `<nom>.part`, renommé à la fin, effacé en cas d'échec ;
   progression (Mo reçus, débit), « Annuler » (après le morceau en cours, `ReadCancelled`,
@@ -267,13 +267,15 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   de N s. Fenêtre fermée pendant une lecture : explorateur détruit à la fin de la tâche
   (`FileBrowser.dispose`) ; fermeture de l'application : attente de la tâche
   (`FileBrowser.wait`).
-- Essais du 18/12/2026 (DPO7054 XP) : fichiers d'environ 30 Mo et moins rapatriés, premier
-  morceau presque aussitôt ; CSV de 90 à 400 Mo et H5 de 97 Mo : aucun octet en 120 s.
-  Seuil plutôt que délai proportionnel à la taille (limite de READFile ou de la mémoire
-  de l'oscilloscope ?) : premier délai ramené à 30 s, `ALLEv?` lu après l'échec et
-  ajouté au message (`_scope_events`). Seuil exact à trouver. Pour les gros fichiers :
-  partage de fichiers Windows de l'oscilloscope, sans passer par VISA.
-- Noms accentués (18/12/2026, DPO7054 XP, dossier « Screen Captures ») : `DIR?` envoie
+- Essais du 18/12/2026, tous sur le **DPO7054C** (Windows 7) : fichiers de 61 Mo et moins
+  rapatriés, premier morceau en moins d'une seconde, 43,5 Mo/s ; 71 Mo, CSV de 90 à
+  400 Mo, H5 de 97 Mo : aucun octet (120 s puis 30 s), `ALLEv?` vide. Seuil, pas délai :
+  limite probable de 64 Mio (67,1 Mo) de READFile, non prouvée (fichier entre 62 et 70 Mo
+  à essayer). READFile n'a ni position ni longueur, et `LDIR?` manque (taille inconnue
+  avant lecture) : au-delà, partage de fichiers Windows. Premier délai 15 s
+  (`FILE_FIRST_TIMEOUT_MS`), message « fichier probablement trop gros »
+  (`FILE_LIMIT_TEXT`) quand rien n'est arrivé.
+- Noms accentués (18/12/2026, DPO7054C, dossier « Screen Captures ») : `DIR?` envoie
   « é » en 0xE9 (Windows-1252) ; PyVISA décodait en ascii (« 'ascii' codec can't
   decode byte 0xe9 »). Liaison en latin-1 (`DPO7000.open`), noms convertis par
   `scope_text` / `to_scope` (cp1252 avec surrogateescape : sans perte). Non validé.

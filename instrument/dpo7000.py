@@ -712,10 +712,12 @@ class DPO7000:
 
 
     # -- système de fichiers (explorateur, lecture seule : CWD et lectures seulement)
-    # READFile : attente du premier morceau. DPO7054 XP (18/12/2026) : premier morceau
-    # presque aussitôt jusqu'à ~30 Mo, jamais au-delà de ~90 Mo même en 120 s : délai
-    # court, pour ne pas attendre en vain
-    FILE_FIRST_TIMEOUT_MS = 30000
+    # READFile : attente du premier morceau. DPO7054C (18/12/2026) : premier morceau en
+    # moins d'une seconde jusqu'à 61 Mo (43,5 Mo/s), jamais rien à 71 Mo et au-delà,
+    # même en 120 s : délai court, pour ne pas attendre en vain (un morceau de 1 Mo en
+    # GPIB : quelques secondes)
+    FILE_FIRST_TIMEOUT_MS = 15000
+    FILE_LIMIT_TEXT = "64 Mio (67 Mo) environ"     # limite probable de READFile
     FILE_TIMEOUT_MS = 10000         # puis de chaque morceau suivant
     FILE_CHUNK = 1024 * 1024
 
@@ -778,12 +780,16 @@ class DPO7000:
                     where = ("avant le premier octet" if not total else
                              f"après {total / 1e6:.1f} Mo reçus")
                     events = self._scope_events()
+                    hint = ("" if total else
+                            "\nFichier probablement trop gros : l'oscilloscope n'envoie "
+                            f"pas les fichiers de plus de {self.FILE_LIMIT_TEXT}. "
+                            "Copiez-le par le partage de fichiers Windows.")
                     raise InstrumentError(
                         f"Lecture de {path} impossible {where}, au bout de "
                         f"{elapsed:.0f} s (fichier absent, dossier, fichier trop gros ou "
                         f"délai dépassé) : {error}"
                         + (f"\nMessage de l'oscilloscope : {events}" if events else "")
-                    ) from error
+                        + hint) from error
                 write(chunk)
                 total += len(chunk)
                 if progress is not None:

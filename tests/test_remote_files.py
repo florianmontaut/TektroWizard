@@ -176,6 +176,7 @@ def test_lecture_qui_cale(stall, where):
     with pytest.raises(InstrumentError, match=where) as error:
         scope.fs_read_to("C:/gros.csv", bytearray().extend)
     assert "Out of memory" in str(error.value)     # message de l'oscilloscope repris
+    assert ("probablement trop gros" in str(error.value)) == (stall == 0)   # rien reçu : taille
     assert resource.cleared == 1                   # sortie de l'appareil vidée
     assert resource.timeout == 20000
 

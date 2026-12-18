@@ -801,7 +801,7 @@ class MainController(QtCore.QObject):
         if browser is None:
             return
         if browser.busy:
-            # lecture pas finie (premier morceau d'un gros fichier : jusqu'à 30 s) :
+            # lecture pas finie (premier morceau d'un gros fichier : jusqu'à 15 s) :
             # pas d'autre liaison avant sa fin
             self._closing_browser = browser
             browser.disposed.connect(self._on_browser_disposed)

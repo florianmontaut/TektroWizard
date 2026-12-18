@@ -90,8 +90,9 @@ l'appareil connaît (`HORizontal:MAIn:SCAle?` à défaut de `HORizontal:MODe:SCA
    ne se rapatrie pas en bloc : ses fichiers un par un. Les gros fichiers (100 Mo et
    plus) arrivent par morceaux : quantité reçue et débit affichés, *Annuler* possible ;
    un fichier incomplet n'est jamais gardé (« nom.part » effacé). L'oscilloscope peut
-   refuser les fichiers trop gros (DPO7054 sous XP : rien au-delà de 90 Mo environ ; échec
-   au bout de 30 s, avec le message d'erreur de l'oscilloscope s'il en donne un).
+   refuser les fichiers trop gros : le DPO7054C n'envoie rien au-delà de 64 Mio (67 Mo)
+   environ (61 Mo rapatrié à 43 Mo/s, 71 Mo refusé). Échec au bout de 15 s ; pour ces
+   fichiers, passer par le partage de fichiers Windows de l'oscilloscope.
    TDS 7054 (Windows 98) : pas de changement de dossier possible, seule la racine est
    listée ; saisir le chemin complet du fichier (« C:/Temp/essai.png ») puis *Aller*.
 
