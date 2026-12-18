@@ -9,7 +9,8 @@ TREE = {"C:/": ["TekScope", "Temp", "TEK.xml", "found.000"],
         "C:/TekScope": [".", "..", "Setups", "reglage.set"],
         "C:/TekScope/Setups": [".", ".."], "C:/Temp": [".", ".."], "C:/found.000": [".", ".."]}
 FILES = {"C:/TEK.xml": b"<tek/>", "C:/TekScope/reglage.set": b"\x00\nSET\n"}
-READ_ONLY = ("FILESystem:CWD", "FILESystem:DIR?", "FILESystem:READFile", "*ESR?", "*CLS")
+READ_ONLY = ("FILESystem:CWD", "FILESystem:DIR?", "FILESystem:READFile", "*ESR?", "*CLS",
+             "ALLEv?")
 
 
 class FakeDPO(FakeResource):
@@ -171,8 +172,10 @@ def test_lecture_par_morceaux():
 def test_lecture_qui_cale(stall, where):
     resource = ChunkedResource([b"a" * 10] * 4, stall_after=stall)
     scope = scope_with(resource)
-    with pytest.raises(InstrumentError, match=where):
+    resource.answers["ALLEV?"] = '2000,"Out of memory"'
+    with pytest.raises(InstrumentError, match=where) as error:
         scope.fs_read_to("C:/gros.csv", bytearray().extend)
+    assert "Out of memory" in str(error.value)     # message de l'oscilloscope repris
     assert resource.cleared == 1                   # sortie de l'appareil vidée
     assert resource.timeout == 20000
 

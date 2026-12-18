@@ -712,7 +712,10 @@ class DPO7000:
 
 
     # -- système de fichiers (explorateur, lecture seule : CWD et lectures seulement)
-    FILE_FIRST_TIMEOUT_MS = 120000  # READFile : attente du premier morceau
+    # READFile : attente du premier morceau. DPO7054 XP (18/12/2026) : premier morceau
+    # presque aussitôt jusqu'à ~30 Mo, jamais au-delà de ~90 Mo même en 120 s : délai
+    # court, pour ne pas attendre en vain
+    FILE_FIRST_TIMEOUT_MS = 30000
     FILE_TIMEOUT_MS = 10000         # puis de chaque morceau suivant
     FILE_CHUNK = 1024 * 1024
 
@@ -770,13 +773,17 @@ class DPO7000:
                 except StopIteration:
                     return total
                 except Exception as error:
+                    elapsed = time.monotonic() - start
                     self._flush()
                     where = ("avant le premier octet" if not total else
                              f"après {total / 1e6:.1f} Mo reçus")
+                    events = self._scope_events()
                     raise InstrumentError(
                         f"Lecture de {path} impossible {where}, au bout de "
-                        f"{time.monotonic() - start:.0f} s (fichier absent, dossier ou "
-                        f"délai dépassé) : {error}") from error
+                        f"{elapsed:.0f} s (fichier absent, dossier, fichier trop gros ou "
+                        f"délai dépassé) : {error}"
+                        + (f"\nMessage de l'oscilloscope : {events}" if events else "")
+                    ) from error
                 write(chunk)
                 total += len(chunk)
                 if progress is not None:
@@ -788,6 +795,13 @@ class DPO7000:
                                         f"{total / 1e6:.1f} Mo.")
         finally:
             self._inst.timeout, self._inst.read_termination = previous
+
+    def _scope_events(self) -> str:
+        """Erreurs en attente sur l'oscilloscope (ALLEv?), vide s'il n'y en a pas."""
+        answer = self._optional_query("ALLEv?")
+        if not answer or answer.strip().startswith("0,"):
+            return ""
+        return answer.strip()
 
     def _read_chunks(self, first_timeout_ms: int, timeout_ms: int):
         """Morceaux d'un message jusqu'à sa fin (EOI), comme read_raw de PyVISA."""
