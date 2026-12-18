@@ -249,7 +249,19 @@ Dépôt : https://github.com/florianmontaut/TektroWizard (branche `main`).
   fermeture. Commandes envoyées : `CWD?`, `CWD`, `DIR?`, `READFile`, `*ESR?`, `*CLS` seulement
   (test `test_remote_files`). Fichiers rapatriés sans écraser (`unique_path`), dossier
   de destination retenu (`options["remote_files_dir"]`).
-- Explorateur non validé sur l'appareil.
+- Explorateur validé par l'utilisateur sur le DPO7054 XP (18/12/2026) : navigation,
+  types, rapatriement. Fichier CSV de plus de 100 Mo : délai VISA dépassé (lecture d'un
+  bloc, 10 s). D'où `fs_read_to` : lecture par morceaux de 1 Mo (`visalib.read`, comme
+  `read_raw` de PyVISA), premier morceau `FILE_FIRST_TIMEOUT_MS` (120 s : l'appareil
+  prépare peut-être tout le fichier avant d'envoyer), suivants `FILE_TIMEOUT_MS` (10 s) ;
+  écrit au fil de l'eau dans `<nom>.part`, renommé à la fin, effacé en cas d'échec ;
+  progression (Mo reçus, débit), « Annuler » (après le morceau en cours, `ReadCancelled`,
+  liaison remise à zéro) ; message d'échec : avant le premier octet ou après X Mo, au bout
+  de N s. Fenêtre fermée pendant une lecture : explorateur détruit à la fin de la tâche
+  (`FileBrowser.dispose`) ; fermeture de l'application : attente de la tâche
+  (`FileBrowser.wait`). Gros fichiers non validés sur l'appareil.
+- Icônes du système selon l'extension (`FileIcons` : `QFileIconProvider` sur un fichier
+  vide de même extension, créé une fois dans un `QTemporaryDir`). Non vérifié sous Windows.
 
 ## Non validé sur l'appareil réel
 

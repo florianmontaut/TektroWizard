@@ -461,3 +461,78 @@ def test_explorateur_de_fichiers(tmp_path):
     assert ctrl.errors == []
     assert ctrl.view.actionFiles.isEnabled()
     dispose(ctrl)
+
+
+def test_explorateur_gros_fichiers(tmp_path):
+    """Échec en cours de route, annulation, fermeture pendant un rapatriement, icônes."""
+    import threading
+    from instrument.dpo7000 import InstrumentError, ReadCancelled, SimulatedScope
+
+    release = threading.Event()
+
+    class Scope(SimulatedScope):
+        def fs_read_to(self, path, write, progress=None, cancelled=None,
+                       first_timeout_ms=None):
+            write(b"debut")
+            progress(5, 1.0)
+            if path.endswith("essai.wfm"):
+                raise InstrumentError("après 0.0 Mo reçus")
+            release.wait(5)                     # longue.csv : jusqu'à l'annulation
+            if cancelled():
+                raise ReadCancelled("Lecture annulée après 0.0 Mo.")
+            return super().fs_read_to(path, write, progress, cancelled)
+
+    ctrl = make_controller(tmp_path)
+    target = tmp_path / "rapatries"
+    target.mkdir()
+    browsers = []
+
+    def prepare(browser):
+        browser.errors_to = ctrl.errors
+        browser._ask_target = lambda: str(target)
+        browser.opener = Scope
+        browsers.append(browser)
+
+    ctrl._prepare_browser = prepare
+    ctrl.view.actionFiles.trigger()
+    browser = browsers[0]
+    wait_for(lambda: browser.model.rowCount() > 0 and not browser.busy)
+    assert not browser.model.item(0, 0).icon().isNull()       # dossier
+    browser.dialog.address.setText("C:/TekScope/Waveforms")
+    browser.go_typed()
+    wait_for(lambda: browser.folder.endswith("Waveforms") and not browser.busy)
+    names = [browser.model.item(r, 0).text() for r in range(browser.model.rowCount())]
+    assert not browser.model.item(0, 0).icon().isNull()       # fichier
+    assert set(names) == {"essai.wfm", "longue.csv"}
+
+    # échec en cours de route : rien de laissé sur le PC, pas même le .part
+    browser._on_double_clicked(browser.model.index(names.index("essai.wfm"), 0))
+    wait_for(lambda: not browser.busy and ctrl.errors)
+    assert "après 0.0 Mo" in ctrl.errors[-1]
+    assert list(target.iterdir()) == []
+    ctrl.errors.clear()
+
+    # annulation : « Annuler » visible pendant le rapatriement, rien de laissé
+    browser._on_double_clicked(browser.model.index(names.index("longue.csv"), 0))
+    wait_for(lambda: "reçus" in browser.dialog.statusLabel.text())
+    assert not browser.dialog.cancelButton.isHidden()
+    assert (target / "longue.csv.part").exists()
+    browser.dialog.cancelButton.click()
+    release.set()
+    wait_for(lambda: not browser.busy)
+    assert browser.dialog.cancelButton.isHidden()
+    assert "annulée" in ctrl.errors[-1]
+    assert list(target.iterdir()) == []
+    ctrl.errors.clear()
+
+    # fermeture pendant un rapatriement : explorateur détruit après la fin de la tâche
+    release.clear()
+    browser._on_double_clicked(browser.model.index(names.index("longue.csv"), 0))
+    wait_for(lambda: browser.busy)
+    browser.dialog.reject()
+    assert ctrl._browser is None and browser._dispose_when_idle
+    release.set()
+    wait_for(lambda: not browser._dispose_when_idle)
+    assert list(target.iterdir()) == []
+    assert ctrl.view.actionFiles.isEnabled()
+    dispose(ctrl)

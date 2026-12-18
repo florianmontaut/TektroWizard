@@ -93,6 +93,10 @@ class RemoteFiles:
     def read(self, path: str) -> bytes:
         return self.scope.fs_read(normalize(path))
 
+    def read_to(self, path: str, write, progress=None, cancelled=None) -> int:
+        """Fichier lu par morceaux passés à write (voir DPO7000.fs_read_to)."""
+        return self.scope.fs_read_to(normalize(path), write, progress, cancelled)
+
     def close(self) -> None:
         """Dossier courant d'origine rétabli."""
         if self.navigable and self.original:

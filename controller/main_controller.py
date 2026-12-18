@@ -794,8 +794,7 @@ class MainController(QtCore.QObject):
     def _on_browser_closed(self, _result):
         browser, self._browser = self._browser, None
         if browser is not None:
-            browser.dialog.deleteLater()
-            browser.deleteLater()
+            browser.dispose()           # après la lecture en cours, s'il y en a une
 
     def _ask_folder(self) -> str:
         """Dossier de séance choisi (remplacé dans les tests)."""
@@ -855,8 +854,12 @@ class MainController(QtCore.QObject):
 
     def _on_closing(self):
         self._closed = True
-        if self._browser is not None:
-            self._browser.dialog.reject()           # lecture en cours : arrêtée
+        browser = self._browser
+        if browser is not None:
+            browser.dialog.reject()                 # lecture en cours : arrêtée
+            # le fil ne doit pas être détruit en marche : attente de sa fin (au pire,
+            # celle du premier morceau d'un gros fichier)
+            browser.wait(dpo7000.DPO7000.FILE_FIRST_TIMEOUT_MS + 5000)
         for worker in (self._worker, self._snapshot, self._search):
             if worker is not None:
                 worker.cancel()

@@ -83,6 +83,10 @@ class InstrumentError(Exception):
     pass
 
 
+class ReadCancelled(InstrumentError):
+    """Lecture d'un fichier arrêtée à la demande de l'utilisateur."""
+
+
 class Cancelled(Exception):
     """Surveillance arrêtée par l'utilisateur."""
 
@@ -691,7 +695,9 @@ class DPO7000:
 
 
     # -- système de fichiers (explorateur, lecture seule : CWD et lectures seulement)
-    FILE_TIMEOUT_MS = 10000     # READFile : par bloc lu ; un dossier ou un absent : rien
+    FILE_FIRST_TIMEOUT_MS = 120000  # READFile : attente du premier morceau
+    FILE_TIMEOUT_MS = 10000         # puis de chaque morceau suivant
+    FILE_CHUNK = 1024 * 1024
 
     def fs_current(self) -> str | None:
         """Dossier courant (FILESystem:CWD?), None si l'oscilloscope ne le connaît pas."""
@@ -717,17 +723,69 @@ class DPO7000:
 
     def fs_read(self, path: str, timeout_ms: int | None = None) -> bytes:
         """Octets d'un fichier (FILESystem:READFile) ; sans réponse : InstrumentError."""
+        data = bytearray()
+        self.fs_read_to(path, data.extend, first_timeout_ms=timeout_ms)
+        return bytes(data)
+
+    def fs_read_to(self, path: str, write, progress=None, cancelled=None,
+                   first_timeout_ms: int | None = None) -> int:
+        """
+        Fichier lu par morceaux de FILE_CHUNK octets, chacun passé à write(octets) dès
+        reçu : un gros fichier (100 Mo et plus) ne tient pas tout en mémoire, et le délai
+        s'applique à chaque morceau. Premier morceau : FILE_FIRST_TIMEOUT_MS (l'appareil
+        peut préparer tout le fichier avant d'envoyer le premier octet) ; les suivants :
+        FILE_TIMEOUT_MS. progress(octets reçus, secondes) après chaque morceau ;
+        cancelled() vrai : liaison remise à zéro, ReadCancelled. Renvoie le nombre
+        d'octets. Échec : InstrumentError disant combien d'octets étaient arrivés.
+        """
         self._write(f'FILESystem:READFile "{path}"')
-        previous = self._inst.timeout
+        previous = (self._inst.timeout, self._inst.read_termination)
+        start = time.monotonic()
+        total = 0
         try:
-            self._inst.timeout = timeout_ms or self.FILE_TIMEOUT_MS
-            return self._read_raw()
-        except InstrumentError as error:
-            self._flush()
-            raise InstrumentError(f"Lecture de {path} impossible (fichier absent, dossier "
-                                  f"ou délai dépassé) : {error}") from error
+            self._inst.read_termination = None
+            chunks = self._read_chunks(first_timeout_ms or self.FILE_FIRST_TIMEOUT_MS,
+                                       self.FILE_TIMEOUT_MS)
+            while True:
+                try:
+                    chunk = next(chunks)
+                except StopIteration:
+                    return total
+                except Exception as error:
+                    self._flush()
+                    where = ("avant le premier octet" if not total else
+                             f"après {total / 1e6:.1f} Mo reçus")
+                    raise InstrumentError(
+                        f"Lecture de {path} impossible {where}, au bout de "
+                        f"{time.monotonic() - start:.0f} s (fichier absent, dossier ou "
+                        f"délai dépassé) : {error}") from error
+                write(chunk)
+                total += len(chunk)
+                if progress is not None:
+                    progress(total, time.monotonic() - start)
+                if cancelled is not None and cancelled():
+                    chunks.close()
+                    self._flush()
+                    raise ReadCancelled(f"Lecture de {path} annulée après "
+                                        f"{total / 1e6:.1f} Mo.")
         finally:
-            self._inst.timeout = previous
+            self._inst.timeout, self._inst.read_termination = previous
+
+    def _read_chunks(self, first_timeout_ms: int, timeout_ms: int):
+        """Morceaux d'un message jusqu'à sa fin (EOI), comme read_raw de PyVISA."""
+        inst = self._inst
+        inst.timeout = first_timeout_ms
+        if not hasattr(inst, "visalib"):        # ressource simulée des tests
+            yield bytes(inst.read_raw())
+            return
+        from pyvisa import constants
+        more = constants.StatusCode.success_max_count_read
+        status = more
+        with inst.ignore_warning(constants.StatusCode.success_device_not_present, more):
+            while status == more:
+                chunk, status = inst.visalib.read(inst.session, self.FILE_CHUNK)
+                inst.timeout = timeout_ms
+                yield bytes(chunk)
 
     def fs_clear(self) -> None:
         """Erreurs laissées par les essais d'entrée dans un fichier effacées (*CLS)."""
@@ -796,7 +854,8 @@ class SimulatedScope:
         return self.single
 
     # -- système de fichiers simulé (explorateur)
-    FILES = {"C:/": {"TekScope": {"Waveforms": {"essai.wfm": b"WFM" * 1000},
+    FILES = {"C:/": {"TekScope": {"Waveforms": {"essai.wfm": b"WFM" * 1000,
+                                                "longue.csv": b"0.0,0.0\r\n" * 30000},
                                   "Setups": {"reglage.set": b"TRIGGER:A:MODE NORMAL"},
                                   "Masks": {}},
                      "Temp": {},
@@ -825,11 +884,25 @@ class SimulatedScope:
         return ([] if self.fs_current().rstrip("/") == "C:" else [".", ".."]) + list(node)
 
     def fs_read(self, path: str, timeout_ms=None) -> bytes:
+        data = bytearray()
+        self.fs_read_to(path, data.extend)
+        return bytes(data)
+
+    def fs_read_to(self, path: str, write, progress=None, cancelled=None,
+                   first_timeout_ms=None) -> int:
         data = self._fs_node(path)
         if not isinstance(data, bytes):
-            raise InstrumentError(f"Lecture de {path} impossible (fichier absent, dossier "
-                                  "ou délai dépassé).")
-        return data
+            raise InstrumentError(f"Lecture de {path} impossible avant le premier octet "
+                                  "(fichier absent, dossier ou délai dépassé).")
+        step = 64 * 1024
+        for start in range(0, max(len(data), 1), step):
+            write(data[start:start + step])
+            done = min(start + step, len(data))
+            if progress is not None:
+                progress(done, 0.0)
+            if cancelled is not None and cancelled() and done < len(data):
+                raise ReadCancelled(f"Lecture de {path} annulée après {done / 1e6:.1f} Mo.")
+        return len(data)
 
     def fs_clear(self) -> None:
         pass

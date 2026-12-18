@@ -120,3 +120,75 @@ def test_oscilloscope_simule():
     assert Entry("TekScope", True) in files.list()
     assert [e.name for e in files.list("C:/TekScope/Setups")] == ["reglage.set"]
     assert files.read("C:/TekScope/Setups/reglage.set").startswith(b"TRIGGER")
+
+
+# ------------------------------------------------------------ lecture par morceaux
+class ChunkedResource(FakeResource):
+    """Ressource avec visalib : le fichier arrive en morceaux, ou cale (délai dépassé)."""
+
+    def __init__(self, chunks, stall_after=None):
+        super().__init__()
+        from pyvisa import constants
+        self.constants = constants
+        self.chunks = list(chunks)
+        self.stall_after = stall_after          # nombre de morceaux avant de caler
+        self.timeouts = []
+        self.visalib = self
+        self.session = 1
+        self.given = 0
+
+    def ignore_warning(self, *codes):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def read(self, session, size):              # visalib.read
+        self.timeouts.append(self.timeout)
+        if self.stall_after is not None and self.given >= self.stall_after:
+            raise TimeoutError("VI_ERROR_TMO")
+        chunk = self.chunks[self.given]
+        self.given += 1
+        codes = self.constants.StatusCode
+        last = self.given == len(self.chunks)
+        return chunk, codes.success if last else codes.success_max_count_read
+
+
+def test_lecture_par_morceaux():
+    resource = ChunkedResource([b"a" * 10, b"b" * 10, b"c" * 5])
+    scope = scope_with(resource)
+    received, steps = bytearray(), []
+    total = scope.fs_read_to("C:/gros.csv", received.extend,
+                             progress=lambda n, s: steps.append(n))
+    assert total == 25 and bytes(received) == b"a" * 10 + b"b" * 10 + b"c" * 5
+    assert steps == [10, 20, 25]
+    # premier morceau : long délai (fichier préparé par l'appareil), puis délai court
+    assert resource.timeouts == [scope.FILE_FIRST_TIMEOUT_MS, scope.FILE_TIMEOUT_MS,
+                                 scope.FILE_TIMEOUT_MS]
+    assert resource.timeout == 20000 and resource.read_termination == "\n"   # rétablis
+
+
+@pytest.mark.parametrize("stall, where", [(0, "avant le premier octet"),
+                                          (2, "après 0.0 Mo reçus")])
+def test_lecture_qui_cale(stall, where):
+    resource = ChunkedResource([b"a" * 10] * 4, stall_after=stall)
+    scope = scope_with(resource)
+    with pytest.raises(InstrumentError, match=where):
+        scope.fs_read_to("C:/gros.csv", bytearray().extend)
+    assert resource.cleared == 1                   # sortie de l'appareil vidée
+    assert resource.timeout == 20000
+
+
+def test_lecture_annulee():
+    from instrument.dpo7000 import ReadCancelled
+    resource = ChunkedResource([b"a" * 10] * 4)
+    scope = scope_with(resource)
+    with pytest.raises(ReadCancelled):
+        scope.fs_read_to("C:/gros.csv", bytearray().extend, cancelled=lambda: True)
+    assert resource.given == 1 and resource.cleared == 1
+
+
+def test_lecture_annulee_simulee():
+    from instrument.dpo7000 import ReadCancelled
+    scope = SimulatedScope()
+    with pytest.raises(ReadCancelled):
+        scope.fs_read_to("C:/TekScope/Waveforms/longue.csv", bytearray().extend,
+                         cancelled=lambda: True)

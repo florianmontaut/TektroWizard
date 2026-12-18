@@ -11,10 +11,50 @@ import threading
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from instrument import remote_files
-from instrument.dpo7000 import InstrumentError
+from instrument.dpo7000 import InstrumentError, ReadCancelled
 from instrument.remote_files import RemoteFiles
 
 IS_DIR_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
+PART = ".part"                  # fichier en cours de rapatriement, renommé à la fin
+# extensions dont un fichier vide donnerait une icône fausse (raccourcis, icônes)
+NO_SAMPLE = {".lnk", ".url", ".ico", ".cur", ".ani", ".pif", ".scf"}
+
+
+class FileIcons:
+    """
+    Icônes de l'explorateur du système (Windows : celles de l'Explorateur) selon
+    l'extension. Le fichier distant n'existe pas sur le PC : un fichier vide de même
+    extension est créé une fois dans un dossier temporaire, effacé avec l'objet.
+    """
+
+    def __init__(self):
+        self._provider = QtWidgets.QFileIconProvider()
+        self._folder = self._provider.icon(QtWidgets.QFileIconProvider.IconType.Folder)
+        self._file = self._provider.icon(QtWidgets.QFileIconProvider.IconType.File)
+        self._dir = QtCore.QTemporaryDir()
+        self._cache: dict[str, QtGui.QIcon] = {}
+
+    def icon(self, name: str, is_dir) -> QtGui.QIcon:
+        if is_dir:
+            return self._folder
+        suffix = pathlib.PurePosixPath(name).suffix.lower()
+        if is_dir is None or not suffix or suffix in NO_SAMPLE or not self._dir.isValid():
+            return self._file
+        if suffix not in self._cache:
+            sample = pathlib.Path(self._dir.path()) / f"exemple{suffix}"
+            try:
+                sample.touch()
+                icon = self._provider.icon(QtCore.QFileInfo(str(sample)))
+            except OSError:
+                icon = QtGui.QIcon()
+            self._cache[suffix] = self._file if icon.isNull() else icon
+        return self._cache[suffix]
+
+
+def size_text(count: int) -> str:
+    if count < 1e6:
+        return f"{count / 1e3:.0f} ko"
+    return f"{count / 1e6:.1f} Mo"
 
 
 class FilesTask(QtCore.QThread):
@@ -74,6 +114,8 @@ class FileBrowser(QtCore.QObject):
         self.navigable = True
         self.entries: list = []
         self._task: FilesTask | None = None
+        self._dispose_when_idle = False
+        self.icons = FileIcons()
         self.errors_to = None                   # tests : liste au lieu d'une boîte
 
         # modèle parenté à sa vue : détruit avec elle
@@ -89,6 +131,7 @@ class FileBrowser(QtCore.QObject):
         dialog.upButton.clicked.connect(self.go_up)
         dialog.refreshButton.clicked.connect(self.refresh)
         dialog.downloadButton.clicked.connect(self.download)
+        dialog.cancelButton.clicked.connect(self.cancel)
         dialog.table.doubleClicked.connect(self._on_double_clicked)
         dialog.finished.connect(self._on_finished)
 
@@ -161,7 +204,8 @@ class FileBrowser(QtCore.QObject):
         self.model.removeRows(0, self.model.rowCount())
         for entry in self.entries:
             kind = {True: "Dossier", False: "Fichier", None: "?"}[entry.is_dir]
-            name = QtGui.QStandardItem(entry.name)
+            name = QtGui.QStandardItem(self.icons.icon(entry.name, entry.is_dir),
+                                       entry.name)
             name.setData(entry.is_dir, IS_DIR_ROLE)
             self.model.appendRow([name, QtGui.QStandardItem(kind)])
         d.table.resizeColumnToContents(0)
@@ -191,23 +235,35 @@ class FileBrowser(QtCore.QObject):
                 if cancelled():
                     break
                 name = remote_files.name_of(path)
-                progress(f"Rapatriement {number}/{len(paths)} : {name}...")
+                head = f"Rapatriement {number}/{len(paths)} : {name}"
+                progress(f"{head}... (attente de l'oscilloscope)")
+
+                def show(count, seconds, head=head):
+                    rate = f", {count / 1e6 / seconds:.1f} Mo/s" if seconds > 0.5 else ""
+                    progress(f"{head} : {size_text(count)} reçus en {seconds:.0f} s{rate}")
+                part = unique_path(folder, name + PART)
                 try:
-                    data = files.read(path)
-                except InstrumentError as error:
+                    with open(part, "wb") as output:
+                        files.read_to(path, output.write, show, cancelled)
+                except ReadCancelled as error:
+                    part.unlink(missing_ok=True)
+                    failed.append(str(error))
+                    break
+                except (InstrumentError, OSError) as error:
+                    part.unlink(missing_ok=True)
                     failed.append(f"{path} : {error}")
                     continue
                 local = unique_path(folder, name)
-                local.write_bytes(data)
+                part.rename(local)
                 written.append(local)
             return written, failed
-        self._run(job, self._on_downloaded)
+        self._run(job, self._on_downloaded, cancellable=True)
 
     def _on_downloaded(self, result) -> None:
         written, failed = result
         total = sum(p.stat().st_size for p in written)
         self.dialog.statusLabel.setText(
-            f"{len(written)} fichier(s) rapatrié(s) ({total / 1024:.0f} ko) dans "
+            f"{len(written)} fichier(s) rapatrié(s) ({size_text(total)}) dans "
             f"{self.target_dir}")
         if failed:
             self._error("Fichiers non rapatriés :\n" + "\n".join(failed))
@@ -219,7 +275,13 @@ class FileBrowser(QtCore.QObject):
             self.dialog, "Rapatrier vers", self.target_dir)
 
     # ------------------------------------------------------------ tâches
-    def _run(self, job, on_done) -> None:
+    def cancel(self) -> None:
+        """Rapatriement arrêté après le morceau en cours (1 Mo)."""
+        if self._task is not None:
+            self._task.cancel()
+            self.dialog.statusLabel.setText("Arrêt demandé...")
+
+    def _run(self, job, on_done, cancellable: bool = False) -> None:
         if self._task is not None:
             return
         self._task = FilesTask(self.opener, job, self)
@@ -227,7 +289,7 @@ class FileBrowser(QtCore.QObject):
         self._task.done.connect(on_done)
         self._task.failed.connect(self._on_failed)
         self._task.finished.connect(self._on_task_finished)
-        self.dialog.set_busy(True)
+        self.dialog.set_busy(True, cancellable)
         self._task.start()
 
     def _on_failed(self, message: str) -> None:
@@ -239,16 +301,32 @@ class FileBrowser(QtCore.QObject):
             self._task.deleteLater()
         self._task = None
         self.dialog.set_busy(False)
+        if self._dispose_when_idle:
+            self.dispose()
 
     @property
     def busy(self) -> bool:
         return self._task is not None
 
     def _on_finished(self, _result) -> None:
-        """Fenêtre fermée : une lecture en cours s'arrête après le fichier en cours."""
+        """Fenêtre fermée : une lecture en cours s'arrête après le morceau en cours."""
         if self._task is not None:
             self._task.cancel()
-            self._task.wait(30000)
+
+    def dispose(self) -> None:
+        """Fenêtre et explorateur détruits, une fois la tâche en cours terminée."""
+        if self._task is not None:
+            self._dispose_when_idle = True
+            return
+        self._dispose_when_idle = False
+        self.dialog.deleteLater()
+        self.deleteLater()
+
+    def wait(self, timeout_ms: int) -> None:
+        """Fermeture de l'application : la tâche en cours doit finir avant."""
+        if self._task is not None:
+            self._task.cancel()
+            self._task.wait(timeout_ms)
 
     def _error(self, text: str) -> None:
         if self.errors_to is not None:

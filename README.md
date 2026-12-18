@@ -87,7 +87,10 @@ l'appareil connaît (`HORizontal:MAIn:SCAle?` à défaut de `HORizontal:MODe:SCA
    pour le rapatrier ; ou sélection de plusieurs fichiers puis *Rapatrier vers...*. Un
    fichier déjà présent sur le PC n'est pas remplacé (« nom (2).ext »). Rien n'est
    modifié sur l'oscilloscope (dossier courant rétabli après chaque lecture). Un dossier
-   ne se rapatrie pas en bloc : ses fichiers un par un.
+   ne se rapatrie pas en bloc : ses fichiers un par un. Les gros fichiers (100 Mo et
+   plus) arrivent par morceaux : quantité reçue et débit affichés, *Annuler* possible ;
+   un fichier incomplet n'est jamais gardé (« nom.part » effacé). L'oscilloscope peut
+   mettre jusqu'à 2 minutes avant d'envoyer le premier octet d'un gros fichier.
    TDS 7054 (Windows 98) : pas de changement de dossier possible, seule la racine est
    listée ; saisir le chemin complet du fichier (« C:/Temp/essai.png ») puis *Aller*.
 
